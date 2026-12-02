@@ -1,0 +1,736 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ClearDispatch — SMTP Outreach Portal</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --color-primary: #E2653B;
+      --color-primary-hover: #CF562E;
+      --color-primary-soft: #F0C0B8;
+      --color-primary-tint: rgba(226, 101, 59, 0.12);
+      --color-bg-canvas: #F8F8F7;
+      --color-bg-surface: #FFFFFF;
+      --color-surface-dark: #181818;
+      --color-surface-dark-elevated: #282828;
+      --color-border: #E4E4E4;
+      --color-border-dark: #333333;
+      --color-text-primary: #181818;
+      --color-text-secondary: #282828;
+      --color-text-muted: #878687;
+      --color-text-inverse: #FFFFFF;
+      --color-text-inverse-muted: #A8A7A8;
+      --radius-card-lg: 24px;
+      --radius-card-md: 20px;
+      --radius-inner: 14px;
+      --radius-pill: 9999px;
+      --shadow-card: 0 4px 24px rgba(24, 24, 24, 0.035);
+      --shadow-floating: 0 8px 30px rgba(24, 24, 24, 0.06);
+      --font-sans: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { overflow-x: hidden; width: 100%; }
+    body {
+      background: var(--color-bg-canvas);
+      color: var(--color-text-primary);
+      font-family: var(--font-sans);
+      font-size: 14px;
+      line-height: 1.55;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+    .tabular-nums { font-variant-numeric: tabular-nums; }
+
+    /* Header */
+    .app-header {
+      width: 100%; max-width: 1240px; margin: 0 auto;
+      padding: 20px 32px 14px;
+      display: flex; align-items: center; justify-content: space-between; gap: 16px;
+    }
+    .brand-section { display: flex; align-items: center; gap: 12px; flex-shrink: 0; }
+    .brand-icon {
+      width: 40px; height: 40px; flex-shrink: 0;
+      background: var(--color-surface-dark); border-radius: var(--radius-inner);
+      display: flex; align-items: center; justify-content: center; color: var(--color-primary);
+    }
+    .brand-text h1 { font-size: 16px; font-weight: 600; letter-spacing: -0.02em; white-space: nowrap; }
+    .brand-text p { font-size: 11px; color: var(--color-text-muted); text-transform: uppercase; letter-spacing: 0.04em; white-space: nowrap; }
+
+    .nav-pill-container {
+      background: var(--color-bg-surface); border: 1px solid var(--color-border);
+      border-radius: var(--radius-pill); padding: 4px;
+      display: inline-flex; align-items: center; gap: 2px;
+      box-shadow: var(--shadow-floating); flex-shrink: 0;
+    }
+    .nav-pill-btn {
+      background: transparent; border: none; border-radius: var(--radius-pill);
+      padding: 8px 14px; font-family: var(--font-sans); font-size: 13px; font-weight: 500;
+      color: var(--color-text-muted); cursor: pointer; white-space: nowrap;
+      display: inline-flex; align-items: center; gap: 6px; transition: all 0.15s ease;
+    }
+    .nav-pill-btn:hover:not(:disabled) { color: var(--color-text-primary); }
+    .nav-pill-btn.active { background: var(--color-surface-dark); color: var(--color-text-inverse); }
+    .nav-pill-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+
+    .user-section { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
+    .quota-pill, .user-profile-badge {
+      background: var(--color-bg-surface); border: 1px solid var(--color-border);
+      border-radius: var(--radius-pill); display: flex; align-items: center; gap: 8px;
+      font-size: 12px; font-weight: 500; white-space: nowrap;
+    }
+    .quota-pill { padding: 7px 14px; color: var(--color-text-secondary); }
+    .quota-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--color-primary); flex-shrink: 0; }
+    .user-profile-badge { padding: 4px 12px 4px 4px; cursor: pointer; }
+    .avatar-circle {
+      width: 28px; height: 28px; border-radius: 50%; background: #EFEFEF;
+      display: flex; align-items: center; justify-content: center; font-weight: 600; font-size: 12px;
+    }
+    .admin-pill {
+      font-size: 10px; font-weight: 600; text-transform: uppercase;
+      background: var(--color-primary-tint); color: var(--color-primary);
+      padding: 2px 7px; border-radius: var(--radius-pill);
+    }
+
+    /* Main */
+    .app-main { flex: 1; width: 100%; max-width: 1240px; margin: 0 auto; padding: 12px 32px 40px; }
+    .page-intro { margin-bottom: 20px; display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+    .page-title { font-size: 26px; font-weight: 500; letter-spacing: -0.02em; }
+    .page-subtitle { font-size: 14px; color: var(--color-text-muted); margin-top: 3px; }
+
+    .bento-grid { display: grid; grid-template-columns: repeat(12, 1fr); gap: 20px; }
+    .card {
+      background: var(--color-bg-surface); border: 1px solid var(--color-border);
+      border-radius: var(--radius-card-lg); padding: 24px; box-shadow: var(--shadow-card);
+    }
+    .card-dark { background: var(--color-surface-dark); border-color: var(--color-border-dark); color: var(--color-text-inverse); }
+    .card-accent { background: var(--color-primary); border-color: var(--color-primary); color: var(--color-text-inverse); }
+
+    .metric-label { font-size: 12px; font-weight: 500; color: var(--color-text-muted); }
+    .card-dark .metric-label, .card-accent .metric-label { color: var(--color-text-inverse-muted); }
+    .metric-value { font-size: 36px; font-weight: 500; letter-spacing: -0.02em; margin-top: 8px; }
+
+    .form-group { margin-bottom: 16px; }
+    .form-label { display: block; font-size: 13px; font-weight: 500; margin-bottom: 6px; }
+    .input-text, .textarea-input {
+      width: 100%; background: #FAFAFA; border: 1px solid var(--color-border);
+      border-radius: var(--radius-inner); padding: 11px 14px; font-family: var(--font-sans);
+      font-size: 14px; color: var(--color-text-primary); outline: none;
+    }
+    .input-text:focus, .textarea-input:focus {
+      background: #FFFFFF; border-color: var(--color-primary); box-shadow: 0 0 0 3px rgba(226, 101, 59, 0.12);
+    }
+
+    /* Rich HTML Editor */
+    .editor-toolbar {
+      display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+      padding: 8px 10px; background: #FAFAFA; border: 1px solid var(--color-border);
+      border-bottom: none; border-radius: var(--radius-inner) var(--radius-inner) 0 0;
+    }
+    .tool-btn {
+      background: #FFFFFF; border: 1px solid var(--color-border); border-radius: 8px;
+      padding: 4px 10px; font-size: 12px; font-weight: 600; cursor: pointer; color: var(--color-text-secondary);
+    }
+    .tool-btn:hover { background: #F0F0EF; }
+    .rich-editor {
+      min-height: 170px; max-height: 320px; overflow-y: auto;
+      background: #FFFFFF; border: 1px solid var(--color-border);
+      border-radius: 0 0 var(--radius-inner) var(--radius-inner);
+      padding: 12px 14px; outline: none; line-height: 1.6;
+    }
+    .rich-editor:focus { border-color: var(--color-primary); }
+
+    .token-pills-row { display: flex; align-items: center; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
+    .token-pill {
+      background: var(--color-bg-canvas); border: 1px solid var(--color-border);
+      border-radius: var(--radius-pill); padding: 4px 12px; font-size: 12px; font-weight: 500; cursor: pointer;
+    }
+
+    .btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+      padding: 10px 20px; font-family: var(--font-sans); font-size: 13px; font-weight: 500;
+      border-radius: var(--radius-pill); border: 1px solid transparent; cursor: pointer;
+    }
+    .btn-primary { background: var(--color-primary); color: #FFFFFF; }
+    .btn-primary:hover:not(:disabled) { background: var(--color-primary-hover); }
+    .btn-secondary { background: #FFFFFF; border-color: var(--color-border); color: var(--color-text-primary); }
+    .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+
+    .dropzone {
+      border: 2px dashed var(--color-border); border-radius: var(--radius-inner);
+      padding: 20px 16px; text-align: center; background: #FAFAFA; cursor: pointer;
+    }
+    .dropzone:hover { border-color: var(--color-primary); background: rgba(226, 101, 59, 0.04); }
+
+    .chip-list { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+    .file-chip {
+      display: inline-flex; align-items: center; gap: 6px; font-size: 12px;
+      background: var(--color-bg-canvas); border: 1px solid var(--color-border);
+      border-radius: var(--radius-pill); padding: 4px 10px;
+    }
+    .file-chip button { border: none; background: none; cursor: pointer; font-weight: 700; color: var(--color-primary); }
+
+    .table-container { width: 100%; overflow-x: auto; }
+    .data-table { width: 100%; border-collapse: collapse; text-align: left; min-width: 520px; }
+    .data-table th { font-size: 11px; font-weight: 600; text-transform: uppercase; color: var(--color-text-muted); padding: 10px 14px; border-bottom: 1px solid var(--color-border); }
+    .data-table td { font-size: 13px; padding: 12px 14px; border-bottom: 1px solid #F0F0EF; }
+
+    .badge { display: inline-flex; padding: 3px 10px; border-radius: var(--radius-pill); font-size: 11px; font-weight: 500; }
+    .badge-sent { background: rgba(24, 24, 24, 0.08); color: #181818; }
+    .badge-active { background: rgba(226, 101, 59, 0.14); color: #C94D24; }
+    .badge-suppressed { background: var(--color-primary-soft); color: #181818; }
+    .badge-failed { background: rgba(226, 101, 59, 0.18); color: #B84520; }
+
+    .progress-track { width: 100%; height: 10px; background: var(--color-border); border-radius: var(--radius-pill); overflow: hidden; margin: 12px 0; }
+    .progress-fill { height: 100%; background: var(--color-primary); width: 0%; transition: width 0.3s ease; }
+
+    .view-screen { display: none; }
+    .view-screen.active { display: block; }
+
+    .modal-backdrop {
+      position: fixed; inset: 0; background: rgba(24, 24, 24, 0.45); backdrop-filter: blur(4px);
+      display: none; align-items: center; justify-content: center; z-index: 1000; padding: 20px;
+    }
+    .modal-backdrop.active { display: flex; }
+    .modal-card { background: #FFFFFF; border-radius: var(--radius-card-lg); width: 100%; max-width: 500px; padding: 28px; box-shadow: var(--shadow-floating); }
+
+    .toast-container { position: fixed; bottom: 24px; right: 24px; z-index: 1050; display: flex; flex-direction: column; gap: 8px; }
+    .toast { background: var(--color-surface-dark); color: #FFFFFF; border-radius: var(--radius-pill); padding: 10px 18px; font-size: 13px; }
+
+    @media (max-width: 1040px) {
+      .app-header { flex-wrap: wrap; padding: 14px 16px; gap: 10px; }
+      .user-section { margin-left: auto; }
+      .nav-pill-container { order: 3; width: 100%; overflow-x: auto; justify-content: flex-start; }
+    }
+    @media (max-width: 860px) {
+      .app-main { padding: 8px 14px 28px; }
+      .bento-grid { grid-template-columns: 1fr; gap: 12px; }
+      .bento-grid > .card { grid-column: 1 / -1 !important; }
+    }
+  </style>
+</head>
+<body>
+  <header class="app-header">
+    <div class="brand-section">
+      <div class="brand-icon">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M22 2L11 13"></path><path d="M22 2L15 22l-4-9-9-4 20-7z"></path>
+        </svg>
+      </div>
+      <div class="brand-text">
+        <h1 id="headerAgencyName">ClearDispatch</h1>
+        <p>SMTP Outreach Portal</p>
+      </div>
+    </div>
+
+    <nav class="nav-pill-container">
+      <button class="nav-pill-btn active" data-view="compose">Compose</button>
+      <button class="nav-pill-btn" data-view="contacts">Saved Contacts</button>
+      <button class="nav-pill-btn" data-view="preview" id="navPreviewBtn" disabled>Preview</button>
+      <button class="nav-pill-btn" data-view="dispatch" id="navDispatchBtn" disabled>Dispatch</button>
+      <button class="nav-pill-btn" data-view="suppression" id="navSuppressionBtn" style="display:none;">Suppression</button>
+      <button class="nav-pill-btn" data-view="activity" id="navActivityBtn" style="display:none;">Activity Audit</button>
+    </nav>
+
+    <div class="user-section">
+      <div class="quota-pill" title="Daily personal Gmail SMTP limit">
+        <div class="quota-dot"></div>
+        <span><strong id="quotaNumber" class="tabular-nums">--</strong> / 500</span>
+      </div>
+      <div class="user-profile-badge" onclick="openProfileModal()" title="Click to configure Gmail App Password">
+        <div class="avatar-circle" id="userAvatar">A</div>
+        <span id="userNameLabel">Staff</span>
+        <span class="admin-pill" id="adminBadge" style="display:none;">Admin</span>
+      </div>
+    </div>
+  </header>
+
+  <main class="app-main">
+    <!-- COMPOSE -->
+    <section id="view-compose" class="view-screen active">
+      <div class="page-intro">
+        <div>
+          <h2 class="page-title" id="greetingTitle">Good day</h2>
+          <p class="page-subtitle">Format HTML emails, attach documents, and send up to 500/day via Gmail SMTP.</p>
+        </div>
+        <button class="btn btn-secondary" onclick="openProfileModal()">SMTP Settings</button>
+      </div>
+
+      <div class="bento-grid">
+        <div class="card" style="grid-column: span 7;">
+          <div class="form-group">
+            <label class="form-label">Campaign Title</label>
+            <input type="text" id="campaignName" class="input-text" value="Vendor Outreach">
+          </div>
+          <div class="form-group">
+            <label class="form-label">Email Subject</label>
+            <input type="text" id="emailSubject" class="input-text" value="Partnership update with {{company}}">
+            <div class="token-pills-row">
+              <button type="button" class="token-pill" onclick="insertSubjectToken('{{name}}')">+ {{name}}</button>
+              <button type="button" class="token-pill" onclick="insertSubjectToken('{{company}}')">+ {{company}}</button>
+            </div>
+          </div>
+          <div class="form-group">
+            <label class="form-label">HTML Email Body</label>
+            <div class="editor-toolbar">
+              <button type="button" class="tool-btn" onclick="execFmt('bold')"><b>B</b></button>
+              <button type="button" class="tool-btn" onclick="execFmt('italic')"><i>I</i></button>
+              <button type="button" class="tool-btn" onclick="execFmt('insertUnorderedList')">• List</button>
+              <button type="button" class="tool-btn" onclick="insertLink()">Link</button>
+              <button type="button" class="tool-btn" onclick="insertBodyToken('{{name}}')">{{name}}</button>
+              <button type="button" class="tool-btn" onclick="insertBodyToken('{{company}}')">{{company}}</button>
+            </div>
+            <div id="emailBodyEditor" class="rich-editor" contenteditable="true">
+              <p>Hello {{name}},</p><p>We are reaching out regarding our partnership with <strong>{{company}}</strong>.</p>
+            </div>
+            <p style="font-size:11px; color:var(--color-text-muted); margin-top:6px;">A styled Unsubscribe button and agency footer are appended automatically.</p>
+          </div>
+        </div>
+
+        <div class="card" style="grid-column: span 5; display:flex; flex-direction:column; justify-content:space-between;">
+          <div>
+            <div class="form-group">
+              <label class="form-label">Attachments (PDF, DOCX, Images)</label>
+              <div class="dropzone" onclick="document.getElementById('attachmentInput').click()">
+                <p style="font-weight:500; font-size:13px;">Click to attach documents (max 10 MB each)</p>
+                <input type="file" id="attachmentInput" multiple style="display:none;" onchange="uploadAttachments(event)">
+              </div>
+              <div class="chip-list" id="attachmentChips"></div>
+            </div>
+
+            <div class="form-group">
+              <label class="form-label">Recipients (CSV, Paste, or Saved Contacts)</label>
+              <div class="dropzone" onclick="document.getElementById('csvFileInput').click()" style="margin-bottom:10px;">
+                <p style="font-weight:500; font-size:13px;">Upload CSV (email, name, company)</p>
+                <input type="file" id="csvFileInput" accept=".csv" style="display:none;" onchange="handleCsvUpload(event)">
+              </div>
+              <textarea id="rawContactsPaste" class="textarea-input" style="min-height:85px; font-size:12px;" placeholder="alice@acme.com, Alice, Acme Corp" oninput="updateParsedCount()"></textarea>
+            </div>
+          </div>
+
+          <div style="padding-top:16px; border-top:1px solid var(--color-border); display:flex; align-items:center; justify-content:space-between;">
+            <span style="font-size:12px; color:var(--color-text-muted);">Ready: <strong id="parsedContactsBadge" class="tabular-nums">0</strong></span>
+            <button type="button" class="btn btn-primary" id="btnPreviewBatch" onclick="runBatchPreview()" disabled>Validate &amp; Preview &rarr;</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- SAVED CONTACTS DIRECTORY -->
+    <section id="view-contacts" class="view-screen">
+      <div class="page-intro">
+        <div>
+          <h2 class="page-title">Saved Contacts Directory</h2>
+          <p class="page-subtitle">Select specific recipients or load all eligible contacts in one click.</p>
+        </div>
+        <div style="display:flex; gap:10px; flex-wrap:wrap;">
+          <button class="btn btn-secondary" onclick="selectAllContacts(true)">Select All Eligible</button>
+          <button class="btn btn-primary" onclick="loadSelectedIntoCompose()">Use Selected in Compose &rarr;</button>
+        </div>
+      </div>
+      <div class="card">
+        <div style="display:flex; gap:12px; margin-bottom:14px; flex-wrap:wrap;">
+          <input type="text" id="contactsSearchInput" class="input-text" style="max-width:340px;" placeholder="Search email, name, company..." oninput="loadSavedContacts()">
+          <label style="display:flex; align-items:center; gap:6px; font-size:13px;">
+            <input type="checkbox" id="eligibleOnlyCheck" onchange="loadSavedContacts()"> Eligible only
+          </label>
+        </div>
+        <div class="table-container">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th><input type="checkbox" onchange="selectAllContacts(this.checked)"></th>
+                <th>Email</th><th>Name</th><th>Company</th><th>Status</th>
+              </tr>
+            </thead>
+            <tbody id="savedContactsBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- PREVIEW -->
+    <section id="view-preview" class="view-screen">
+      <div class="page-intro">
+        <div>
+          <h2 class="page-title">Validation Preview</h2>
+          <p class="page-subtitle">Review or uncheck specific recipients before background dispatch.</p>
+        </div>
+        <div style="display:flex; gap:10px;">
+          <button class="btn btn-secondary" onclick="switchView('compose')">&larr; Back</button>
+          <button class="btn btn-primary" id="btnStartDispatch" onclick="startDispatch()">Start Background Dispatch &rarr;</button>
+        </div>
+      </div>
+      <div class="bento-grid" style="margin-bottom:20px;">
+        <div class="card" style="grid-column: span 3;"><div class="metric-label">Total</div><div class="metric-value tabular-nums" id="prevTotalCount">0</div></div>
+        <div class="card" style="grid-column: span 3;"><div class="metric-label">Sendable</div><div class="metric-value tabular-nums" id="prevSendableCount" style="color:var(--color-primary);">0</div></div>
+        <div class="card card-accent" style="grid-column: span 3;"><div class="metric-label" style="color:#FFFFFF;">Suppressed</div><div class="metric-value tabular-nums" id="prevSuppressedCount">0</div></div>
+        <div class="card" style="grid-column: span 3;"><div class="metric-label">Cooldown</div><div class="metric-value tabular-nums" id="prevRecentCount">0</div></div>
+      </div>
+      <div class="card">
+        <div class="table-container">
+          <table class="data-table">
+            <thead><tr><th>Email</th><th>Name</th><th>Company</th><th>Status</th></tr></thead>
+            <tbody id="previewTableBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- DISPATCH -->
+    <section id="view-dispatch" class="view-screen">
+      <div class="page-intro">
+        <div>
+          <h2 class="page-title">Background Dispatch</h2>
+          <p class="page-subtitle">Sending continues on the server even if you close this tab.</p>
+        </div>
+      </div>
+      <div class="bento-grid">
+        <div class="card" style="grid-column: span 8;">
+          <div style="display:flex; justify-content:space-between; align-items:center;">
+            <div>
+              <span class="badge badge-active" id="dispatchStatusBadge">Active</span>
+              <h3 style="font-size:18px; margin-top:6px;" id="dispatchCampaignTitle">Campaign</h3>
+            </div>
+            <div style="display:flex; gap:8px;">
+              <button class="btn btn-secondary" onclick="pauseCampaign()">Pause</button>
+              <button class="btn btn-secondary" onclick="stopCampaign()">Stop</button>
+            </div>
+          </div>
+          <div class="progress-track"><div class="progress-fill" id="dispatchProgressBar"></div></div>
+          <div style="display:flex; justify-content:space-between; font-size:12px; color:var(--color-text-muted); margin-bottom:20px;">
+            <span>Sent: <strong id="dispatchSentCount" class="tabular-nums">0</strong></span>
+            <span>Failed: <strong id="dispatchFailedCount" class="tabular-nums">0</strong></span>
+            <span>Progress: <strong id="dispatchProgressPercent" class="tabular-nums">0%</strong></span>
+          </div>
+          <div class="table-container" style="max-height:280px; overflow-y:auto;">
+            <table class="data-table">
+              <thead><tr><th>Recipient</th><th>Status</th><th>Note</th></tr></thead>
+              <tbody id="dispatchFeedBody"></tbody>
+            </table>
+          </div>
+        </div>
+        <div class="card card-dark" style="grid-column: span 4;">
+          <div class="metric-label">Personal Gmail SMTP Quota</div>
+          <div class="metric-value tabular-nums" id="cardQuotaRemaining">500</div>
+          <p style="font-size:12px; color:#A8A7A8; margin-top:8px;">Tracked over a rolling 24-hour window (max 500/day per personal account).</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- SUPPRESSION & ACTIVITY (Admin) -->
+    <section id="view-suppression" class="view-screen">
+      <div class="page-intro">
+        <div><h2 class="page-title">Suppression Registry</h2></div>
+        <button class="btn btn-primary" onclick="openLiftModal()">Lift Suppression</button>
+      </div>
+      <div class="card"><div class="table-container"><table class="data-table"><thead><tr><th>Email</th><th>Status</th><th>Reason</th><th>Source</th></tr></thead><tbody id="suppressionTableBody"></tbody></table></div></div>
+    </section>
+
+    <section id="view-activity" class="view-screen">
+      <div class="page-intro">
+        <div><h2 class="page-title">Activity Audit</h2></div>
+        <button class="btn btn-secondary" onclick="loadActivity()">Refresh</button>
+      </div>
+      <div class="card"><div class="table-container"><table class="data-table"><thead><tr><th>Time</th><th>Actor</th><th>Category</th><th>Action</th><th>Target</th><th>Status</th></tr></thead><tbody id="activityTableBody"></tbody></table></div></div>
+    </section>
+  </main>
+
+  <!-- PROFILE / SMTP APP PASSWORD MODAL -->
+  <div class="modal-backdrop" id="profileModal">
+    <div class="modal-card">
+      <h3 style="font-size:18px; margin-bottom:6px;">Gmail SMTP Settings</h3>
+      <p style="font-size:13px; color:var(--color-text-muted); margin-bottom:16px;">Enter your 16-character Gmail App Password once. It is stored encrypted in the database.</p>
+      <div class="form-group"><label class="form-label">Display Name</label><input type="text" id="profDisplayName" class="input-text"></div>
+      <div class="form-group"><label class="form-label">Gmail App Password</label><input type="password" id="profAppPassword" class="input-text" placeholder="xxxx xxxx xxxx xxxx"></div>
+      <div class="form-group"><label class="form-label">Reply-To (Optional)</label><input type="email" id="profReplyTo" class="input-text" placeholder="team@company.com"></div>
+      <div style="display:flex; justify-content:flex-end; gap:10px;">
+        <button class="btn btn-secondary" onclick="closeProfileModal()">Cancel</button>
+        <button class="btn btn-primary" onclick="saveProfile()">Save Settings</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- LIFT SUPPRESSION MODAL -->
+  <div class="modal-backdrop" id="liftModal">
+    <div class="modal-card">
+      <h3 style="font-size:18px; margin-bottom:12px;">Lift Email Suppression</h3>
+      <div class="form-group"><label class="form-label">Email</label><input type="email" id="liftTargetEmail" class="input-text"></div>
+      <div class="form-group"><label class="form-label">Justification (min 10 chars)</label><textarea id="liftReason" class="textarea-input"></textarea></div>
+      <div style="display:flex; justify-content:flex-end; gap:10px;">
+        <button class="btn btn-secondary" onclick="document.getElementById('liftModal').classList.remove('active')">Cancel</button>
+        <button class="btn btn-primary" onclick="submitLift()">Confirm</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast-container" id="toastContainer"></div>
+
+  <script>
+    var state = { staff: null, attachments: [], campaignId: "", pollTimer: null, savedContacts: [] };
+
+    window.addEventListener("DOMContentLoaded", function () {
+      document.querySelectorAll(".nav-pill-btn").forEach(function (btn) {
+        btn.addEventListener("click", function () { switchView(btn.getAttribute("data-view")); });
+      });
+      loadContext();
+    });
+
+    function switchView(name) {
+      document.querySelectorAll(".view-screen").forEach(function (el) { el.classList.remove("active"); });
+      document.getElementById("view-" + name).classList.add("active");
+      document.querySelectorAll(".nav-pill-btn").forEach(function (b) {
+        b.classList.toggle("active", b.getAttribute("data-view") === name);
+      });
+      if (name === "contacts") loadSavedContacts();
+      if (name === "suppression") loadSuppression();
+      if (name === "activity") loadActivity();
+    }
+
+    async function loadContext() {
+      var res = await fetch("/api/context");
+      var ctx = await res.json();
+      state.staff = ctx;
+      document.getElementById("userNameLabel").textContent = ctx.displayName;
+      document.getElementById("userAvatar").textContent = ctx.displayName.charAt(0).toUpperCase();
+      document.getElementById("quotaNumber").textContent = ctx.remainingQuota;
+      document.getElementById("cardQuotaRemaining").textContent = ctx.remainingQuota;
+      document.getElementById("profDisplayName").value = ctx.displayName;
+      document.getElementById("profReplyTo").value = ctx.replyTo || "";
+      if (ctx.isAdmin) {
+        document.getElementById("adminBadge").style.display = "inline-block";
+        document.getElementById("navSuppressionBtn").style.display = "inline-flex";
+        document.getElementById("navActivityBtn").style.display = "inline-flex";
+      }
+      document.getElementById("greetingTitle").textContent = "Welcome, " + ctx.displayName.split(" ")[0];
+    }
+
+    function execFmt(cmd) { document.execCommand(cmd, false, null); document.getElementById("emailBodyEditor").focus(); }
+    function insertLink() {
+      var url = prompt("Enter URL (https://...):");
+      if (url) document.execCommand("createLink", false, url);
+    }
+    function insertSubjectToken(tok) { document.getElementById("emailSubject").value += " " + tok; }
+    function insertBodyToken(tok) { document.execCommand("insertText", false, tok); }
+
+    async function uploadAttachments(e) {
+      var files = e.target.files;
+      if (!files.length) return;
+      var fd = new FormData();
+      for (var i = 0; i < files.length; i++) fd.append("files", files[i]);
+      var res = await fetch("/api/attachments/upload", { method: "POST", body: fd });
+      var data = await res.json();
+      if (!res.ok) { showToast(data.detail || "Upload failed"); return; }
+      state.attachments = state.attachments.concat(data.files);
+      renderAttachmentChips();
+      showToast("Attached " + data.files.length + " file(s)");
+    }
+
+    function renderAttachmentChips() {
+      var box = document.getElementById("attachmentChips");
+      box.innerHTML = "";
+      state.attachments.forEach(function (f, idx) {
+        var chip = document.createElement("span");
+        chip.className = "file-chip";
+        chip.innerHTML = f.filename + ' <button type="button" onclick="removeAttachment(' + idx + ')">&times;</button>';
+        box.appendChild(chip);
+      });
+    }
+    function removeAttachment(idx) { state.attachments.splice(idx, 1); renderAttachmentChips(); }
+
+    function handleCsvUpload(e) {
+      var file = e.target.files[0];
+      if (!file) return;
+      var reader = new FileReader();
+      reader.onload = function (ev) {
+        var lines = ev.target.result.split(/\r?\n/).filter(function (l) { return l.includes("@"); });
+        document.getElementById("rawContactsPaste").value = lines.join("\n");
+        updateParsedCount();
+      };
+      reader.readAsText(file);
+    }
+
+    function getParsedContacts() {
+      var raw = document.getElementById("rawContactsPaste").value.trim();
+      if (!raw) return [];
+      return raw.split("\n").map(function (l) {
+        var p = l.split(",").map(function (x) { return x.trim(); });
+        return { email: p[0] || "", name: p[1] || "", company: p[2] || "" };
+      }).filter(function (c) { return c.email.includes("@"); });
+    }
+
+    function updateParsedCount() {
+      var count = getParsedContacts().length;
+      document.getElementById("parsedContactsBadge").textContent = count;
+      document.getElementById("btnPreviewBatch").disabled = count === 0;
+    }
+
+    async function loadSavedContacts() {
+      var q = encodeURIComponent(document.getElementById("contactsSearchInput").value || "");
+      var elig = document.getElementById("eligibleOnlyCheck").checked;
+      var res = await fetch("/api/contacts?search=" + q + "&eligible_only=" + elig);
+      var data = await res.json();
+      state.savedContacts = data.contacts || [];
+      var tbody = document.getElementById("savedContactsBody");
+      tbody.innerHTML = "";
+      state.savedContacts.forEach(function (c, i) {
+        var status = c.is_suppressed ? '<span class="badge badge-suppressed">Suppressed</span>'
+          : c.in_cooldown ? '<span class="badge badge-failed">Cooldown</span>'
+          : '<span class="badge badge-sent">Eligible</span>';
+        var tr = document.createElement("tr");
+        tr.innerHTML = '<td><input type="checkbox" class="contact-chk" data-idx="' + i + '" ' + (c.eligible ? '' : 'disabled') + '></td>' +
+          '<td>' + c.email + '</td><td>' + (c.name || "—") + '</td><td>' + (c.company || "—") + '</td><td>' + status + '</td>';
+        tbody.appendChild(tr);
+      });
+    }
+
+    function selectAllContacts(checked) {
+      document.querySelectorAll(".contact-chk:not(:disabled)").forEach(function (cb) { cb.checked = checked; });
+    }
+
+    function loadSelectedIntoCompose() {
+      var lines = [];
+      document.querySelectorAll(".contact-chk:checked").forEach(function (cb) {
+        var c = state.savedContacts[parseInt(cb.getAttribute("data-idx"), 10)];
+        lines.push(c.email + ", " + (c.name || "") + ", " + (c.company || ""));
+      });
+      if (!lines.length) { showToast("Select at least one eligible contact."); return; }
+      document.getElementById("rawContactsPaste").value = lines.join("\n");
+      updateParsedCount();
+      switchView("compose");
+      showToast("Loaded " + lines.length + " contact(s) into Compose");
+    }
+
+    async function runBatchPreview() {
+      var contacts = getParsedContacts();
+      var res = await fetch("/api/campaigns/preview", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: document.getElementById("campaignName").value,
+          subject: document.getElementById("emailSubject").value,
+          body_html: document.getElementById("emailBodyEditor").innerHTML,
+          contacts: contacts,
+          attachment_paths: state.attachments.map(function (a) { return a.path; })
+        })
+      });
+      var data = await res.json();
+      state.campaignId = data.campaign_id;
+      document.getElementById("prevTotalCount").textContent = data.total;
+      document.getElementById("prevSendableCount").textContent = data.sendable;
+      document.getElementById("prevSuppressedCount").textContent = data.suppressed;
+      document.getElementById("prevRecentCount").textContent = data.recently_contacted;
+
+      var tbody = document.getElementById("previewTableBody");
+      tbody.innerHTML = "";
+      (data.recipients || []).forEach(function (r) {
+        var tr = document.createElement("tr");
+        tr.innerHTML = '<td>' + r.email + '</td><td>' + (r.name || "—") + '</td><td>' + (r.company || "—") + '</td><td><span class="badge badge-sent">' + r.status + '</span></td>';
+        tbody.appendChild(tr);
+      });
+      document.getElementById("navPreviewBtn").disabled = false;
+      document.getElementById("btnStartDispatch").disabled = data.sendable === 0;
+      switchView("preview");
+    }
+
+    async function startDispatch() {
+      var res = await fetch("/api/campaigns/" + state.campaignId + "/start", { method: "POST" });
+      var data = await res.json();
+      if (!res.ok) { showToast(data.detail || "Cannot start dispatch"); return; }
+      document.getElementById("navDispatchBtn").disabled = false;
+      document.getElementById("dispatchCampaignTitle").textContent = document.getElementById("campaignName").value;
+      switchView("dispatch");
+      if (state.pollTimer) clearInterval(state.pollTimer);
+      state.pollTimer = setInterval(pollStatus, 1500);
+      pollStatus();
+    }
+
+    async function pollStatus() {
+      if (!state.campaignId) return;
+      var res = await fetch("/api/campaigns/" + state.campaignId + "/status");
+      var d = await res.json();
+      document.getElementById("dispatchStatusBadge").textContent = d.status;
+      document.getElementById("dispatchSentCount").textContent = d.sent_count;
+      document.getElementById("dispatchFailedCount").textContent = d.failed_count;
+      document.getElementById("quotaNumber").textContent = d.remainingQuota;
+      document.getElementById("cardQuotaRemaining").textContent = d.remainingQuota;
+      var pct = d.total_count ? Math.round(((d.sent_count + d.failed_count) / d.total_count) * 100) : 0;
+      document.getElementById("dispatchProgressPercent").textContent = pct + "%";
+      document.getElementById("dispatchProgressBar").style.width = pct + "%";
+
+      var tbody = document.getElementById("dispatchFeedBody");
+      tbody.innerHTML = "";
+      (d.feed || []).forEach(function (f) {
+        var tr = document.createElement("tr");
+        tr.innerHTML = '<td>' + f.email + '</td><td><span class="badge badge-sent">' + f.status + '</span></td><td>' + f.message + '</td>';
+        tbody.appendChild(tr);
+      });
+      if (d.status === "completed" || d.status === "stopped") clearInterval(state.pollTimer);
+    }
+
+    async function pauseCampaign() { await fetch("/api/campaigns/" + state.campaignId + "/pause", { method: "POST" }); showToast("Paused"); }
+    async function stopCampaign() { await fetch("/api/campaigns/" + state.campaignId + "/stop", { method: "POST" }); showToast("Stopped"); }
+
+    function openProfileModal() { document.getElementById("profileModal").classList.add("active"); }
+    function closeProfileModal() { document.getElementById("profileModal").classList.remove("active"); }
+    async function saveProfile() {
+      await fetch("/api/profile", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          display_name: document.getElementById("profDisplayName").value,
+          app_password: document.getElementById("profAppPassword").value,
+          reply_to: document.getElementById("profReplyTo").value
+        })
+      });
+      closeProfileModal();
+      showToast("SMTP settings saved");
+      loadContext();
+    }
+
+    async function loadSuppression() {
+      var res = await fetch("/api/admin/suppression");
+      var d = await res.json();
+      var tbody = document.getElementById("suppressionTableBody");
+      tbody.innerHTML = "";
+      (d.rows || []).forEach(function (r) {
+        var tr = document.createElement("tr");
+        tr.innerHTML = '<td>' + r.email + '</td><td>' + r.status + '</td><td>' + r.reason + '</td><td>' + r.source + '</td>';
+        tbody.appendChild(tr);
+      });
+    }
+    function openLiftModal() { document.getElementById("liftModal").classList.add("active"); }
+    async function submitLift() {
+      var res = await fetch("/api/admin/unsuppress", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: document.getElementById("liftTargetEmail").value, reason: document.getElementById("liftReason").value })
+      });
+      if (!res.ok) { showToast("Error lifting suppression"); return; }
+      document.getElementById("liftModal").classList.remove("active");
+      loadSuppression();
+    }
+    async function loadActivity() {
+      var res = await fetch("/api/admin/activity");
+      var d = await res.json();
+      var tbody = document.getElementById("activityTableBody");
+      tbody.innerHTML = "";
+      (d.rows || []).forEach(function (r) {
+        var tr = document.createElement("tr");
+        tr.innerHTML = '<td>' + r.timestamp + '</td><td>' + r.actor_email + '</td><td>' + r.action_category + '</td><td>' + r.action + '</td><td>' + r.target_entity_id + '</td><td>' + r.status + '</td>';
+        tbody.appendChild(tr);
+      });
+    }
+    function showToast(msg) {
+      var c = document.getElementById("toastContainer");
+      var t = document.createElement("div"); t.className = "toast"; t.textContent = msg;
+      c.appendChild(t); setTimeout(function () { t.remove(); }, 3000);
+    }
+  </script>
+</body>
+</html>

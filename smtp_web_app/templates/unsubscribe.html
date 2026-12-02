@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{{ pageTitle }}</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --color-primary: #E2653B;
+      --color-primary-hover: #CF562E;
+      --color-bg: #F8F8F7;
+      --color-surface: #FFFFFF;
+      --color-border: #E4E4E4;
+      --color-text: #181818;
+      --color-muted: #878687;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: var(--color-bg);
+      color: var(--color-text);
+      font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+    }
+    .card {
+      width: 100%;
+      max-width: 500px;
+      background: var(--color-surface);
+      border: 1px solid var(--color-border);
+      border-radius: 24px;
+      padding: 40px 32px;
+      text-align: center;
+      box-shadow: 0 4px 24px rgba(24, 24, 24, 0.035);
+    }
+    .icon-circle {
+      width: 60px; height: 60px; border-radius: 50%;
+      background: rgba(226, 101, 59, 0.12);
+      color: var(--color-primary);
+      display: inline-flex; align-items: center; justify-content: center;
+      margin-bottom: 20px;
+    }
+    .icon-circle.success { background: rgba(24, 24, 24, 0.08); color: #181818; }
+    h1 { font-size: 22px; font-weight: 600; margin-bottom: 10px; letter-spacing: -0.02em; }
+    p { font-size: 14px; color: var(--color-muted); line-height: 1.6; margin-bottom: 20px; }
+    .email-pill {
+      display: inline-block;
+      background: var(--color-bg);
+      border: 1px solid var(--color-border);
+      border-radius: 9999px;
+      padding: 6px 16px;
+      font-size: 13px;
+      font-weight: 500;
+      margin-bottom: 24px;
+    }
+    .btn {
+      width: 100%;
+      padding: 13px 24px;
+      border: none;
+      border-radius: 9999px;
+      background: var(--color-primary);
+      color: #FFFFFF;
+      font-family: inherit;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .btn:hover { background: var(--color-primary-hover); }
+    .footer { margin-top: 28px; padding-top: 20px; border-top: 1px solid var(--color-border); font-size: 12px; color: var(--color-muted); }
+  </style>
+</head>
+<body>
+  <div class="card">
+    {% if view == "confirm" %}
+      <div class="icon-circle">
+        <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="4.93" y1="4.93" x2="19.07" y2="19.07"/></svg>
+      </div>
+      <h1>Confirm Unsubscribe</h1>
+      <p>You are removing your address from future outreach emails sent by <strong>{{ agencyName }}</strong>.</p>
+      <div class="email-pill">{{ recipientEmail }}</div>
+      <form method="POST" action="/unsubscribe">
+        <input type="hidden" name="token" value="{{ token }}">
+        <button type="submit" class="btn">Confirm Unsubscribe</button>
+      </form>
+    {% elif view == "success" %}
+      <div class="icon-circle success">
+        <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"/></svg>
+      </div>
+      <h1>Unsubscribed</h1>
+      <p>Your email address has been permanently removed from our outreach list.</p>
+      <div class="email-pill">{{ recipientEmail }}</div>
+    {% else %}
+      <div class="icon-circle">
+        <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+      </div>
+      <h1>Invalid or Expired Link</h1>
+      <p>{{ errorMessage }}</p>
+    {% endif %}
+    <div class="footer">
+      <strong>{{ agencyName }}</strong><br>
+      {{ agencyPostalAddress }}
+    </div>
+  </div>
+</body>
+</html>
