@@ -10,7 +10,7 @@ Built strictly according to [DESIGN.md](file:///D:/SELF/Internship/3SBC/Email%20
 
 * **Two-Project Security Model**:
   * **Control API (`control_api/`)**: Deployed with **Execute as: ME** (Administrator Google account), Access: **Anyone**. Owns the private Google Sheet database. Enforces the staff allowlist, suppression register, 30-day contact windows, two-phase commit reservation locks, and serves the public bot-resistant unsubscribe flow.
-  * **Mailer App (`mailer_app/`)**: Deployed with **Execute as: USER ACCESSING**, Access: **Anyone with a Google account**. Sends from the staff member's own Gmail account utilizing their personal 100/day quota via `MailApp`. Calls the Control API before every send.
+  * **Mailer App (`mailer_app/`)**: Deployed with **Execute as: USER ACCESSING**, Access: **Anyone with a Google account**. Sends from the staff member's own Gmail account utilizing their personal 500/day quota via `MailApp`. Calls the Control API before every send.
 * **Server-Derived Identity**: Staff identity is strictly computed server-side via `Session.getActiveUser().getEmail()`. The browser cannot spoof or pass any caller identity.
 * **Two-Phase Commit**: `/presend` reserves the recipient with `status = "pending"` inside `LockService.getScriptLock()` to prevent race conditions or duplicate sends across staff. `/log` updates to `sent` or `failed`.
 * **Bot-Resistant Two-Step Unsubscribe**: Corporate email security scanners pre-fetching links via `GET` do not trigger unsubscribes. The `GET` request renders a styled confirmation page; a human must submit the `POST` form to permanently suppress the address. All links are signed with HMAC-SHA256 and expire after 365 days.

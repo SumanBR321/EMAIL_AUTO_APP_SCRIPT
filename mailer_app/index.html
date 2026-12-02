@@ -1102,7 +1102,7 @@
         <div class="user-section" id="userHeaderSection" style="display: none;">
           <div class="quota-pill" title="Daily quota remaining from your personal Gmail account">
             <div class="quota-dot" id="quotaDot"></div>
-            <span><strong id="quotaNumber" class="tabular-nums">--</strong>&thinsp;/ 100<span class="quota-today-label"> today</span></span>
+            <span><strong id="quotaNumber" class="tabular-nums">--</strong>&thinsp;/ 500<span class="quota-today-label"> today</span></span>
           </div>
           <div class="user-profile-badge">
             <div class="avatar-circle" id="userAvatar">U</div>
@@ -1339,9 +1339,9 @@
             <div class="card card-dark" style="grid-column: span 4; display:flex; flex-direction:column; justify-content:space-between;">
               <div>
                 <div class="metric-label">Personal Gmail Daily Quota</div>
-                <div class="metric-value tabular-nums" id="cardQuotaRemaining" style="font-size:42px;">100</div>
+                <div class="metric-value tabular-nums" id="cardQuotaRemaining" style="font-size:42px;">500</div>
                 <p style="font-size:12px; color:#A8A7A8; margin-top:8px;">
-                  Consumer Gmail accounts are strictly capped at 100 emails/day. Quota resets in 24 hours.
+                  Consumer Gmail accounts are strictly capped at 500 emails/day. Quota resets in 24 hours.
                 </p>
 
                 <div style="margin-top:28px; background:var(--color-surface-dark-elevated); padding:16px; border-radius:var(--radius-inner);">
@@ -1872,7 +1872,7 @@
           // Check current quota
           if (state.staff && state.staff.remainingQuota <= 0) {
             updateDispatchStatus("Quota Reached", "failed");
-            showToast("Daily quota limit reached (100/100). Resuming tomorrow.");
+            showToast("Daily quota limit reached (500/500). Resuming tomorrow.");
             return;
           }
 
