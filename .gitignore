@@ -17,3 +17,24 @@ yarn-error.log*
 # OS files
 .DS_Store
 Thumbs.db
+
+# Python & virtual environments
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Databases & local uploads
+*.db
+*.sqlite
+*.sqlite3
+uploads/
+
+# Secrets & local credentials
+.env.*
+!.env.example
+*.pem
+*.key
+secrets.*
+.clasp.json
