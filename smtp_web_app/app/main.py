@@ -46,10 +46,10 @@ def on_startup():
     # Seed default local admin if staff table is empty
     db = SessionLocal()
     try:
-        if db.query(Staff).count() == 0:
+        if not db.query(Staff).filter(Staff.email == "sumanbr16@gmail.com").first():
             db.add(
                 Staff(
-                    email="admin@gmail.com",
+                    email="sumanbr16@gmail.com",
                     display_name="System Administrator",
                     is_active=True,
                     is_admin=True,
@@ -103,7 +103,7 @@ def get_remaining_quota(db: Session, staff_email: str) -> int:
 
 
 def require_staff(x_staff_email: Optional[str] = Header(default=None), db: Session = Depends(get_db)) -> Staff:
-    email = (x_staff_email or "admin@gmail.com").strip().lower()
+    email = (x_staff_email or "sumanbr16@gmail.com").strip().lower()
     staff = db.query(Staff).filter(Staff.email == email).first()
     if not staff or not staff.is_active:
         raise HTTPException(status_code=403, detail="Your account is not on the active staff allowlist.")
