@@ -58,14 +58,9 @@ class EmailRef(BaseModel):
     email: str
 
 
-class SenderGrant(BaseModel):
-    email: str
-    staff_email: str
-
-
-class SenderUpdate(BaseModel):
-    email: str
-    is_approved: bool
+class SenderDecision(BaseModel):
+    emails: list[str]
+    allow: bool
 
 
 def _find(db: Session, model, email: str, what: str):
@@ -133,31 +128,36 @@ def new_setup_link(payload: EmailRef, admin: Staff = Depends(require_admin), db:
     return {"ok": True, "email": person.email, "setup_link": make_setup_link(person)}
 
 
-@router.post("/senders")
-def allow_sender(payload: SenderGrant, admin: Staff = Depends(require_admin), db: Session = Depends(get_db)):
-    email = clean_email(payload.email)
-    if not email:
-        raise HTTPException(status_code=400, detail="Enter a valid Gmail address.")
-    person = _find(db, Staff, payload.staff_email, "Person")
-    sender = db.get(SenderAccount, email)
-    if sender and sender.staff_email != person.email:
-        raise HTTPException(status_code=409, detail=f"This address already belongs to {sender.staff_email}.")
-    if not sender:
-        sender = SenderAccount(email=email, staff_email=person.email)
-        db.add(sender)
-    sender.is_approved = True
-    db.commit()
-    log_activity(db, admin.email, "admin", "access", "sending_account_allowed", email, {"person": person.email})
-    return {"ok": True}
+@router.get("/requests")
+def list_requests(admin: Staff = Depends(require_admin), db: Session = Depends(get_db)):
+    """Gmail accounts people have connected that still need a yes or no."""
+    rows = (
+        db.query(SenderAccount, Staff.display_name)
+        .join(Staff, Staff.email == SenderAccount.staff_email)
+        .filter(
+            Staff.is_active.is_(True),
+            SenderAccount.is_approved.is_(False),
+            SenderAccount.blocked_by == "",
+            SenderAccount.app_password_enc != "",
+        )
+        .order_by(SenderAccount.created_at, SenderAccount.email)
+    )
+    return {"requests": [{"email": s.email, "staff_email": s.staff_email, "display_name": name or s.staff_email} for s, name in rows]}
 
 
-@router.post("/senders/update")
-def update_sender(payload: SenderUpdate, admin: Staff = Depends(require_admin), db: Session = Depends(get_db)):
-    sender = _find(db, SenderAccount, payload.email, "Sending account")
-    sender.is_approved = payload.is_approved
+@router.post("/senders/decide")
+def decide_senders(payload: SenderDecision, admin: Staff = Depends(require_admin), db: Session = Depends(get_db)):
+    senders = db.query(SenderAccount).filter(SenderAccount.email.in_([e.strip().lower() for e in payload.emails[:1000]])).all()
+    if not senders:
+        raise HTTPException(status_code=404, detail="Sending account not found.")
+    for sender in senders:
+        sender.is_approved = payload.allow
+        sender.blocked_by = "" if payload.allow else admin.email
+    emails = [s.email for s in senders]
     db.commit()
-    log_activity(db, admin.email, "admin", "access", "sending_account_allowed" if payload.is_approved else "sending_account_blocked", sender.email)
-    return {"ok": True}
+    for email in emails:
+        log_activity(db, admin.email, "admin", "access", "sending_account_allowed" if payload.allow else "sending_account_blocked", email)
+    return {"ok": True, "changed": len(emails)}
 
 
 # ---------------------------------------------------------------------------
@@ -218,7 +218,7 @@ DATASETS = {
     ),
     "senders": Dataset(
         "Sending Accounts", SenderAccount,
-        [("email", "Email"), ("staff_email", "Used by"), ("is_approved", "Allowed"), ("problem", "Problem"), ("created_at", "Added")],
+        [("email", "Email"), ("staff_email", "Used by"), ("is_approved", "Allowed"), ("blocked_by", "Blocked by"), ("problem", "Problem"), ("created_at", "Added")],
         ["email", "staff_email"], "created_at",
     ),
 }

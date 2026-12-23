@@ -32,14 +32,16 @@ def sent_last_24h(db: Session, emails: List[str]) -> dict:
 
 
 def describe_senders(db: Session, senders: List[SenderAccount]) -> List[dict]:
-    """Each account with its remaining sends and one plain status: ready, waiting, no_password, rejected or limit."""
+    """Each account with its remaining sends and one plain status: ready, waiting, blocked, no_password, rejected or limit."""
     used = sent_last_24h(db, [s.email for s in senders]) if senders else {}
     result = []
     for s in senders:
         remaining = max(0, settings.DAILY_LIMIT - used.get(s.email, 0))
         if s.blocked_until and s.blocked_until.replace(tzinfo=timezone.utc) > utcnow():
             remaining = 0
-        if not s.is_approved:
+        if s.blocked_by:
+            status = "blocked"
+        elif not s.is_approved:
             status = "waiting"
         elif not s.app_password_enc:
             status = "no_password"
@@ -88,6 +90,8 @@ def why_nothing_can_send(senders: List[dict]) -> str:
         return "Gmail rejected your App Password. Create a new one, save it in Sending Accounts, then click Resume."
     if "waiting" in statuses:
         return "Your sending accounts are waiting for an administrator to allow them."
+    if "blocked" in statuses:
+        return "Your administrator has blocked your sending accounts."
     return "Add a Gmail account in Sending Accounts first."
 
 
@@ -111,6 +115,8 @@ def save_sender(payload: SenderInput, staff: Staff = Depends(require_staff), db:
     sender = db.get(SenderAccount, email)
     if sender and sender.staff_email != staff.email:
         raise HTTPException(status_code=409, detail="This address already belongs to someone else. Ask your administrator.")
+    if sender and sender.blocked_by:
+        raise HTTPException(status_code=403, detail="Your administrator has blocked this address.")
 
     checked = True
     session = smtp_sender.GmailSession(email, password)
@@ -140,8 +146,8 @@ def remove_sender(payload: SenderRef, staff: Staff = Depends(require_staff), db:
     if not sender or sender.staff_email != staff.email:
         raise HTTPException(status_code=404, detail="Sending account not found.")
     email = sender.email
-    if sender.is_approved:
-        sender.app_password_enc, sender.problem = "", ""  # stays allowed, so it can be connected again
+    if sender.is_approved or sender.blocked_by:
+        sender.app_password_enc, sender.problem = "", ""  # the administrator's decision stays
     else:
         db.delete(sender)
     db.commit()

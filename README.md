@@ -15,7 +15,7 @@ Built according to [DESIGN.md](DESIGN.md) and styled with [THEME.md](THEME.md).
 | **Database & Speed** | Google Sheets (8 tabs) | **PostgreSQL (Supabase)** or SQLite (indexed SQL, zero sheet lag) |
 | **Staff Authentication** | Automatic Google OAuth (`Session.getActiveUser()`) | Email and password sign-in, admin-controlled access, encrypted Gmail App Passwords |
 | **Attachments** | Not supported in v1 | **Supported** (PDF, DOCX, images up to 10 MB via UI) |
-| **Email Formatting** | Plain text / template | **Rich HTML editor** + styled **Unsubscribe** button |
+| **Email Formatting** | Plain text / template | **Rich HTML editor** + Gmail's own **Unsubscribe** link |
 | **Contact Management** | Paste or CSV upload per campaign | **Excel/CSV upload** (an email column is enough) + searchable Saved Contacts |
 | **Dispatch Execution** | Sequential client loop (keep tab open) | **Background server worker** (continues if tab closes) |
 
@@ -116,14 +116,14 @@ flowchart TD
     Staff["Staff Browser (THEME.md UI)"] -->|"HTTP / REST API"| FastAPI["FastAPI Backend (smtp_web_app/app/main.py)"]
     FastAPI -->|"SQLAlchemy (Indexed Queries)"| DB["Supabase PostgreSQL / SQLite"]
     FastAPI -->|"Background Thread + Fernet-Decrypted App Password"| SMTP["Gmail SMTP (smtp.gmail.com:465 SSL - 500/day)"]
-    Recipient["Vendor Recipient"] -->|"Clicks Styled Unsubscribe Button (GET -> POST /unsubscribe)"| FastAPI
+    Recipient["Vendor Recipient"] -->|"Clicks Gmail's Unsubscribe link (POST /unsubscribe)"| FastAPI
 ```
 
 ### Key Features
 * **Several Gmail accounts per person**: each sends up to 500 emails in a rolling 24 hours. When one reaches its limit, or Gmail rejects it, the next takes over. If none are left the campaign pauses and can be resumed.
 * **Lists from Excel or CSV**: a single email column is enough. Lists are saved online as soon as they are uploaded and can be found again by file name in **Saved Contacts**.
 * **No double sending**: nobody is emailed twice in a campaign, or again within `WINDOW_DAYS`, even if two people upload the same list.
-* **Admin page**: give and remove access, allow sending addresses, add lists, and see every campaign, email, contact, unsubscribe and action. Any table downloads as CSV, or everything as one Excel workbook.
+* **Admin page**: give and remove access, allow the Gmail accounts people add, add lists, and see every campaign, email, contact, unsubscribe and action. Any table downloads as CSV, or everything as one Excel workbook.
 * **Encrypted credentials**: Gmail App Passwords are encrypted at rest (`ENCRYPTION_KEY`) and are never included in downloads.
 
 ### Who can do what

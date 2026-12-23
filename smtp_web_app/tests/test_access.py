@@ -82,23 +82,31 @@ def test_removing_access_signs_out_and_pauses(boss, add_staff, gmail):
     assert boss.post("/api/admin/people/update", json={"email": ADMIN, "is_active": False}).status_code == 400
 
 
-def test_extra_sending_addresses_need_an_administrator(boss, add_staff, gmail):
+def test_added_accounts_become_requests_for_the_administrator(boss, add_staff, gmail):
     ann, bob = add_staff("ann@company.com"), add_staff("bob@company.com")
     connect(ann, "extra@gmail.com")
     campaign_id = make_campaign(ann, "w", 1)
     res = ann.post(f"/api/campaigns/{campaign_id}/start")
     assert res.status_code == 400 and "waiting" in res.json()["detail"]
     assert bob.post("/api/senders", json={"email": "extra@gmail.com", "app_password": "a" * 16}).status_code == 409
-    boss.post("/api/admin/senders/update", json={"email": "extra@gmail.com", "is_approved": True})
+    connect(ann, "ann@company.com")  # her own sign-in address needs no approval
+    connect(bob, "bobs@gmail.com")
+    waiting = boss.get("/api/admin/requests").json()["requests"]
+    assert [(r["email"], r["staff_email"]) for r in waiting] == [("extra@gmail.com", "ann@company.com"), ("bobs@gmail.com", "bob@company.com")]
+    ann.post("/api/senders/remove", json={"email": "ann@company.com"})
+    decided = boss.post("/api/admin/senders/decide", json={"emails": [r["email"] for r in waiting], "allow": True})
+    assert decided.json()["changed"] == 2 and boss.get("/api/admin/requests").json()["requests"] == []
     ann.post(f"/api/campaigns/{campaign_id}/start")
     wait_for(ann, campaign_id, "completed")
     assert gmail.sent[0][0] == "extra@gmail.com"
 
-    # Blocked by the administrator: removing it and adding it back doesn't get around that.
-    boss.post("/api/admin/senders/update", json={"email": "extra@gmail.com", "is_approved": False})
+    # Once blocked, removing it and adding it back doesn't get around that or ask again.
+    boss.post("/api/admin/senders/decide", json={"emails": ["extra@gmail.com"], "allow": False})
     ann.post("/api/senders/remove", json={"email": "extra@gmail.com"})
-    connect(ann, "extra@gmail.com")
-    assert [s["status"] for s in ann.get("/api/context").json()["senders"] if s["email"] == "extra@gmail.com"] == ["waiting"]
+    assert ann.post("/api/senders", json={"email": "extra@gmail.com", "app_password": "a" * 16}).status_code == 403
+    assert boss.get("/api/admin/requests").json()["requests"] == []
+    connect(boss, "boss.two@gmail.com")  # administrators' own accounts work straight away
+    assert boss.get("/api/context").json()["dailyCapacity"] == 500
 
 
 def test_people_cannot_touch_each_others_campaigns(boss, add_staff):

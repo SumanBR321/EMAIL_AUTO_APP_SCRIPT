@@ -19,12 +19,14 @@ def test_encryption_and_unsub_tokens():
 
 
 def test_message_content():
-    page = build_email_html("<p>Hello</p>", "Suman Tech", "100 Main St", "https://example.com/unsub?token=abc")
-    assert "https://example.com/unsub?token=abc" in page and "#B8441D" in page
+    page = build_email_html("<p>Hello</p>", "Suman Tech", "100 Main St")
+    assert "Suman Tech" in page and "100 Main St" in page
     subject = render_merge_fields("{{company}}\nnews", "", "AT&T", as_html=False)
     msg = build_message("me@gmail.com", "Me", "you@to.com", subject, page, "https://example.com/u")
     assert msg["Subject"] == "AT&T news"  # not "AT&amp;T", and no line break
     assert "Hello" in msg.get_body(("plain",)).get_content()
+    assert "unsubscribe" not in msg.get_body(("html",)).get_content().lower() + msg.get_body(("plain",)).get_content().lower()
+    assert msg["List-Unsubscribe"] == "<https://example.com/u>"  # Gmail's own link stays
     assert render_merge_fields("Hello {{name}}, <b>{{company}}</b>", "", "") == "Hello there, <b>your company</b>"
     assert render_merge_fields("{{name}}", "<script>", "") == "&lt;script&gt;"
 

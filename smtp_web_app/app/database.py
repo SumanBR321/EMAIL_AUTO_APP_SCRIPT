@@ -46,7 +46,8 @@ class SenderAccount(Base):
     email = Column(String(255), primary_key=True, index=True)
     staff_email = Column(String(255), nullable=False, index=True)
     app_password_enc = Column(Text, default="", nullable=False)
-    is_approved = Column(Boolean, default=False, nullable=False)  # administrators decide this
+    is_approved = Column(Boolean, default=False, nullable=False)  # an administrator has allowed it
+    blocked_by = Column(String(255), default="", nullable=False)  # the administrator who said no, if any
     problem = Column(Text, default="", nullable=False)  # set when Gmail rejects the App Password
     blocked_until = Column(DateTime(timezone=True), nullable=True)  # set when Gmail says it is over its limit
     created_at = Column(DateTime(timezone=True), default=utcnow)

@@ -249,6 +249,15 @@
     .card-dark .sender-row span:last-child { color: var(--color-text-inverse-muted); }
     .modal-card.wide { max-width: 760px; }
     .modal-divider { border: none; border-top: 1px solid var(--color-border); margin: 20px 0; }
+    .account-grid { display: grid; grid-template-columns: 1fr 1fr 34px; gap: 8px; align-items: center; margin-bottom: 8px; }
+    .account-grid .form-label { margin: 0; }
+    .account-grid .row-note { grid-column: 1 / -1; font-size: 12px; color: var(--color-primary-hover); }
+    .icon-btn { width: 34px; height: 34px; border: none; border-radius: 50%; background: none; color: var(--color-text-muted); font-size: 18px; cursor: pointer; }
+    .icon-btn:hover { background: var(--color-bg-canvas); color: var(--color-text-primary); }
+    .request-list { max-height: 264px; overflow-y: auto; scrollbar-width: thin; }
+    .request-list .sender-row { padding: 10px 0; border-bottom: 1px solid #F0F0EF; }
+    .count-badge { background: var(--color-primary); color: #FFFFFF; border-radius: var(--radius-pill); font-size: 11px; font-weight: 600; padding: 1px 7px; }
+
     .email-frame { width: 100%; height: 240px; border: 1px solid var(--color-border); border-radius: var(--radius-inner); background: #FFFFFF; margin: 12px 0 16px; }
 
     .toast-container { position: fixed; bottom: 24px; right: 24px; z-index: 1050; display: flex; flex-direction: column; gap: 8px; }
@@ -285,7 +294,7 @@
       <button class="nav-pill-btn" data-view="contacts">Saved Contacts</button>
       <button class="nav-pill-btn" data-view="preview">Preview</button>
       <button class="nav-pill-btn" data-view="dispatch">Dispatch</button>
-      <button class="nav-pill-btn" data-view="admin" id="navAdminBtn" hidden>Admin</button>
+      <button class="nav-pill-btn" data-view="admin" id="navAdminBtn" hidden>Admin <span class="count-badge" id="requestCount" hidden></span></button>
     </nav>
 
     <div class="user-section">
@@ -342,7 +351,7 @@
             <div id="emailBodyEditor" class="rich-editor" contenteditable="true">
               <p>Hello,</p><p>We are reaching out regarding our partnership.</p>
             </div>
-            <p style="font-size:11px; color:var(--color-text-muted); margin-top:6px;">A styled Unsubscribe button and agency footer are appended automatically.</p>
+            <p style="font-size:11px; color:var(--color-text-muted); margin-top:6px;">Your company name and address are added at the bottom automatically.</p>
           </div>
         </div>
 
@@ -515,8 +524,14 @@
       </div>
 
       <div id="adminAccess">
-        <div class="notice" id="accessNotice" role="status" hidden></div>
         <div class="bento-grid" style="margin-bottom:20px;">
+          <div class="card" style="grid-column: span 6;">
+            <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:10px;">
+              <div><h3 class="card-title">Requests</h3><p class="card-hint">Gmail accounts people have added and want to send from.</p></div>
+              <button class="btn btn-primary btn-sm allow-all" onclick="allowAllRequests()">Allow All</button>
+            </div>
+            <div class="request-list"></div>
+          </div>
           <form class="card" style="grid-column: span 6;" onsubmit="addPerson(event)">
             <h3 class="card-title">Give someone access</h3>
             <p class="card-hint">They get a link to choose their own password.</p>
@@ -527,20 +542,11 @@
               <button class="btn btn-primary">Give Access</button>
             </div>
           </form>
-          <form class="card" style="grid-column: span 6;" onsubmit="allowSender(event)">
-            <h3 class="card-title">Allow another sending address</h3>
-            <p class="card-hint">For people who send from more than one Gmail account.</p>
-            <div class="inline-form">
-              <input type="email" id="senderEmail" class="input-text" placeholder="Gmail address" aria-label="Gmail address" required>
-              <select id="senderPerson" class="input-text" aria-label="Who uses it" required></select>
-              <button class="btn btn-primary">Allow</button>
-            </div>
-          </form>
         </div>
         <div class="card">
           <div class="table-container">
             <table class="data-table">
-              <thead><tr><th>Person</th><th style="min-width:360px;">Sending addresses</th><th>Status</th><th>Actions</th></tr></thead>
+              <thead><tr><th>Person</th><th style="min-width:360px;">Sending accounts</th><th>Status</th><th>Actions</th></tr></thead>
               <tbody id="accessBody"></tbody>
             </table>
           </div>
@@ -570,21 +576,40 @@
     </section>
   </main>
 
+  <!-- NEW REQUESTS -->
+  <div class="modal-backdrop" id="requestsModal" role="dialog" aria-modal="true" aria-labelledby="requestsTitle">
+    <div class="modal-card">
+      <h3 id="requestsTitle">People want to add sending accounts</h3>
+      <p class="modal-lead">They can send from these Gmail accounts once you allow them.</p>
+      <div class="request-list"></div>
+      <div class="modal-actions">
+        <button class="btn btn-secondary" onclick="closeModal('requestsModal')">Later</button>
+        <button class="btn btn-primary allow-all" onclick="allowAllRequests()">Allow All</button>
+      </div>
+    </div>
+  </div>
+
   <!-- SENDING ACCOUNTS -->
   <div class="modal-backdrop" id="profileModal" role="dialog" aria-modal="true" aria-labelledby="profileTitle">
-    <div class="modal-card">
+    <div class="modal-card wide">
       <h3 id="profileTitle">Sending Accounts</h3>
-      <p class="modal-lead">Each Gmail account sends up to 500 emails a day. When one is used up, sending moves to the next, so add more accounts for bigger lists.</p>
-      <div class="sender-list" id="senderList"></div>
-      <form onsubmit="saveSender(event)">
-        <div class="form-group"><label class="form-label" for="newSenderEmail">Gmail address</label><input type="email" id="newSenderEmail" class="input-text" autocomplete="off" placeholder="you@gmail.com" required></div>
-        <div class="form-group">
-          <div style="display:flex; justify-content:space-between; align-items:baseline;"><label class="form-label" for="newSenderPassword">App Password for this address</label><button type="button" class="link-btn" onclick="openModal('passwordHelpModal')">How do I get this?</button></div>
-          <input type="password" id="newSenderPassword" class="input-text" autocomplete="off" placeholder="xxxx xxxx xxxx xxxx" required>
+      <p class="modal-lead">Add every Gmail account you want to send from. Each sends up to 500 emails a day, and when one is used up the next takes over. <span id="approvalHint">Your administrator allows each new account.</span> <button type="button" class="link-btn" style="font-size:13px;" onclick="openModal('passwordHelpModal')">How do I get an App Password?</button></p>
+      <form onsubmit="connectAccounts(event)" novalidate>
+        <div class="account-grid">
+          <span class="form-label">Email address</span>
+          <span class="form-label">App Password</span>
+          <span></span>
         </div>
-        <p class="notice" id="senderError" role="alert" style="margin-bottom:12px;" hidden></p>
-        <div style="text-align:right;"><button class="btn btn-primary" id="btnSaveSender">Connect Account</button></div>
+        <div id="accountRows"></div>
+        <div style="display:flex; justify-content:space-between; gap:10px; flex-wrap:wrap; margin-top:12px;">
+          <button type="button" class="btn btn-secondary" onclick="addAccountRow().querySelector('input').focus()">+ Add Another</button>
+          <button class="btn btn-primary" id="btnConnect">Connect Accounts</button>
+        </div>
       </form>
+      <div id="connectedAccounts" style="margin-top:20px;" hidden>
+        <p class="form-label">Connected</p>
+        <div class="sender-list" id="senderList" style="margin-bottom:0;"></div>
+      </div>
       <hr class="modal-divider">
       <div class="form-group"><label class="form-label" for="profDisplayName">Your name, as recipients see it</label><input type="text" id="profDisplayName" class="input-text"></div>
       <div class="form-group"><label class="form-label" for="profReplyTo">Send replies to (optional)</label><input type="email" id="profReplyTo" class="input-text" placeholder="team@company.com"></div>
@@ -713,7 +738,7 @@
       document.querySelectorAll(".sub-tab").forEach(function (b) {
         b.addEventListener("click", function () { openAdminTab(b.getAttribute("data-admin")); });
       });
-      loadContext().then(loadCurrentCampaign);
+      loadContext().then(function () { loadCurrentCampaign(); if (state.staff.isAdmin) watchRequests(); });
       if (!localStorage.getItem("clearDispatchGuideSeen")) openModal("welcomeModal");
     });
 
@@ -740,6 +765,7 @@
       if (ctx.isAdmin) {
         document.getElementById("adminBadge").style.display = "inline-block";
         el("navAdminBtn").hidden = false;
+        el("approvalHint").hidden = true;
       }
       document.getElementById("greetingTitle").textContent = "Welcome, " + ctx.displayName.split(" ")[0];
     }
@@ -1138,11 +1164,17 @@
       if (id === "welcomeModal") localStorage.setItem("clearDispatchGuideSeen", "1");
     }
 
-    function openProfileModal() { openModal("profileModal"); }
+    async function openProfileModal() {
+      fillAccountRows();
+      openModal("profileModal");
+      var before = state.staff && state.staff.senders;
+      await loadContext();  // an administrator may have allowed something since
+      if (!before) fillAccountRows();
+    }
     function closeProfileModal() { closeModal("profileModal"); }
 
     var SENDER_STATUS = {
-      ready: ["Ready", "badge-sent"], limit: ["Limit reached", "badge-active"], waiting: ["Waiting for administrator", "badge-active"],
+      ready: ["Ready", "badge-sent"], limit: ["Limit reached", "badge-active"], waiting: ["Waiting for administrator", "badge-active"], blocked: ["Blocked", "badge-failed"],
       no_password: ["Not connected", "badge-suppressed"], rejected: ["Password rejected", "badge-failed"]
     };
     function senderBadge(s) {
@@ -1157,30 +1189,71 @@
       el("quotaNumber").textContent = d.remainingQuota;
       el("quotaTotal").textContent = d.dailyCapacity;
       el("cardQuotaRemaining").textContent = d.remainingQuota;
-      el("dispatchSenders").innerHTML = d.senders.map(function (s) {
+      var connected = d.senders.filter(function (s) { return s.has_password; });
+      el("dispatchSenders").innerHTML = connected.map(function (s) {
         return '<div class="sender-row"><span class="grow">' + esc(s.email) + '</span><span>' + (s.status === "ready" ? s.remaining + " left" : SENDER_STATUS[s.status][0]) + '</span></div>';
       }).join("");
-      el("senderList").innerHTML = d.senders.map(function (s) {
-        var action = s.has_password
-          ? '<button type="button" class="btn btn-secondary btn-sm" data-email="' + esc(s.email) + '" onclick="removeSender(this)">Disconnect</button>'
-          : '<button type="button" class="btn btn-secondary btn-sm" data-email="' + esc(s.email) + '" onclick="fillSender(this)">Connect</button>';
-        return '<div class="sender-row"><span class="grow">' + esc(s.email) + '</span>' + senderBadge(s) + action + '</div>';
+      el("connectedAccounts").hidden = !connected.length;
+      el("senderList").innerHTML = connected.map(function (s) {
+        return '<div class="sender-row"><span class="grow">' + esc(s.email) + '</span>' + senderBadge(s) +
+          '<button type="button" class="btn btn-secondary btn-sm" data-email="' + esc(s.email) + '" onclick="removeSender(this)">Disconnect</button></div>';
       }).join("");
     }
-    function fillSender(btn) { el("newSenderEmail").value = btn.dataset.email; el("newSenderPassword").focus(); }
 
-    async function saveSender(e) {
+    function addAccountRow(email, password) {
+      var row = document.createElement("div");
+      row.className = "account-grid account-row";
+      row.innerHTML = '<input type="email" class="input-text" aria-label="Email address" autocomplete="off" placeholder="you@gmail.com">' +
+        '<input type="password" class="input-text" aria-label="App Password" autocomplete="new-password" placeholder="xxxx xxxx xxxx xxxx">' +
+        '<button type="button" class="icon-btn" aria-label="Remove this row">&times;</button><p class="row-note" role="alert" hidden></p>';
+      var inputs = row.querySelectorAll("input");
+      inputs[0].value = email || "";
+      inputs[1].value = password || "";
+      inputs[0].addEventListener("paste", pasteAccounts);
+      row.querySelector("button").addEventListener("click", function () { row.remove(); fillAccountRows(); });
+      el("accountRows").appendChild(row);
+      return row;
+    }
+    // Two columns copied from a spreadsheet fill as many rows as needed.
+    function pasteAccounts(e) {
+      var lines = e.clipboardData.getData("text").split(/\r?\n/).filter(function (l) { return l.trim(); });
+      if (lines.length < 2 && !(lines[0] || "").includes("\t")) return;
       e.preventDefault();
-      el("senderError").hidden = true;
-      el("btnSaveSender").disabled = true;
-      el("btnSaveSender").textContent = "Checking with Gmail...";
-      var res = await post("/api/senders", { email: el("newSenderEmail").value, app_password: el("newSenderPassword").value });
-      el("btnSaveSender").disabled = false;
-      el("btnSaveSender").textContent = "Connect Account";
-      if (!res.ok) { el("senderError").textContent = res.error; el("senderError").hidden = false; return; }
-      e.target.reset();
-      showToast(res.data.checked ? "Account connected" : "Saved, but Gmail couldn't be reached to check it");
-      loadContext();
+      e.target.closest(".account-row").remove();
+      lines.forEach(function (l) { var cells = l.split("\t"); addAccountRow(cells[0].trim(), (cells[1] || "").trim()); });
+    }
+    // Always leaves somewhere to type, starting with the person's own address if it isn't connected.
+    function fillAccountRows() {
+      if (el("accountRows").children.length || !state.staff) return;
+      var own = state.staff.senders.find(function (s) { return s.email === state.staff.callerEmail; });
+      if (!own || !own.has_password) addAccountRow(state.staff.callerEmail);
+      addAccountRow();
+    }
+
+    async function connectAccounts(e) {
+      e.preventDefault();
+      var rows = Array.from(document.querySelectorAll(".account-row")).filter(function (row) {
+        row.querySelector(".row-note").hidden = true;
+        return row.querySelectorAll("input")[1].value.trim() || (row.querySelectorAll("input")[0].value.trim() && row.querySelectorAll("input")[0].value !== state.staff.callerEmail);
+      });
+      if (!rows.length) { showToast("Enter an email address and its App Password."); return; }
+      var connected = 0, unchecked = 0, last = null;
+      el("btnConnect").disabled = true;
+      for (var i = 0; i < rows.length; i++) {
+        el("btnConnect").textContent = "Checking " + (i + 1) + " of " + rows.length + "...";
+        var inputs = rows[i].querySelectorAll("input");
+        var res = await post("/api/senders", { email: inputs[0].value, app_password: inputs[1].value });
+        if (res.ok) { connected++; if (!res.data.checked) unchecked++; last = res.data.senders; rows[i].remove(); continue; }
+        rows[i].querySelector(".row-note").textContent = res.error;
+        rows[i].querySelector(".row-note").hidden = false;
+      }
+      el("btnConnect").disabled = false;
+      el("btnConnect").textContent = "Connect Accounts";
+      if (!connected) return;
+      await loadContext();
+      fillAccountRows();
+      var waiting = last.some(function (s) { return s.status === "waiting"; });
+      showToast(plural(connected, "account") + " connected" + (unchecked ? ", but Gmail couldn't be reached to check " + (unchecked === 1 ? "one" : unchecked) : waiting ? ". Your administrator has been asked to allow new ones" : ""));
     }
     async function removeSender(btn) {
       if (!confirm("Disconnect " + btn.dataset.email + "? Its App Password will be deleted.")) return;
@@ -1198,7 +1271,43 @@
     async function signOut() { await post("/api/logout"); location.href = "/login"; }
 
     // ----- Admin -----
-    var admin = { tab: "access", page: 0, request: 0, timer: null, people: [] };
+    var admin = { tab: "access", page: 0, request: 0, timer: null, people: [], requests: [], seen: {} };
+
+    // Checks every minute, and pops up when someone new is waiting.
+    async function watchRequests() {
+      await loadRequests();
+      setTimeout(watchRequests, 60000);
+    }
+    async function loadRequests() {
+      try {
+        var res = await api("/api/admin/requests");
+        if (!res.ok) return;
+        admin.requests = (await res.json()).requests;
+      } catch (e) { return; }
+      var count = admin.requests.length;
+      el("requestCount").hidden = !count;
+      el("requestCount").textContent = count;
+      document.querySelectorAll(".allow-all").forEach(function (b) { b.hidden = !count; b.textContent = count > 1 ? "Allow All " + count : "Allow"; });
+      document.querySelectorAll(".request-list").forEach(function (list) {
+        list.innerHTML = admin.requests.map(function (r) {
+          return '<div class="sender-row"><span class="grow"><strong>' + esc(r.email) + '</strong><br><span class="muted">' + esc(r.display_name) + '</span></span>' +
+            '<button class="btn btn-secondary btn-sm" data-email="' + esc(r.email) + '" onclick="decide([this.dataset.email], false)">Block</button>' +
+            '<button class="btn btn-primary btn-sm" data-email="' + esc(r.email) + '" onclick="decide([this.dataset.email], true)">Allow</button></div>';
+        }).join("") || '<p class="muted">Nothing is waiting. When someone adds a Gmail account, it shows up here.</p>';
+      });
+      if (!count) closeModal("requestsModal");
+      var unseen = admin.requests.some(function (r) { return !admin.seen[r.email]; });
+      var onAccess = el("view-admin").classList.contains("active") && admin.tab === "access";
+      if (unseen && !onAccess && !document.querySelector(".modal-backdrop.active")) openModal("requestsModal");
+      if (onAccess || el("requestsModal").classList.contains("active")) admin.requests.forEach(function (r) { admin.seen[r.email] = true; });
+    }
+    function allowAllRequests() { return decide(admin.requests.map(function (r) { return r.email; }), true); }
+    async function decide(emails, allow) {
+      var res = await post("/api/admin/senders/decide", { emails: emails, allow: allow });
+      showToast(res.ok ? (emails.length > 1 ? emails.length + " accounts " : "Account ") + (allow ? "allowed" : "blocked") : res.error);
+      await loadRequests();
+      if (el("view-admin").classList.contains("active") && admin.tab === "access") loadAccess();
+    }
 
     function openAdminTab(tab) {
       if (tab !== admin.tab) { el("adminSearch").value = ""; el("adminListStatus").hidden = true; }
@@ -1210,7 +1319,7 @@
       el("btnAddList").hidden = tab !== "contacts";
       el("btnLift").hidden = tab !== "suppression";
       el("adminCsvLink").href = "/api/admin/export/" + tab + ".csv";
-      if (tab === "access") loadAccess(); else { el("adminHead").innerHTML = el("adminBody").innerHTML = ""; loadAdminTable(); }
+      if (tab === "access") { loadAccess(); loadRequests(); } else { el("adminHead").innerHTML = el("adminBody").innerHTML = ""; loadAdminTable(); }
     }
     function searchAdminTable() {
       clearTimeout(admin.timer);
@@ -1272,14 +1381,11 @@
       var res = await api("/api/admin/access");
       if (!res.ok) { showToast("Couldn't load the access list."); return; }
       admin.people = (await res.json()).people;
-      var waiting = 0;
       el("accessBody").innerHTML = admin.people.map(function (p, i) {
-        var senders = p.senders.map(function (s) {
-          if (!s.is_approved && s.has_password) waiting++;
-          return '<div class="sender-row" style="margin-bottom:6px;"><span class="grow">' + esc(s.email) + "</span>" +
-            (s.is_approved ? senderBadge(s) : '<span class="badge badge-active">' + (s.has_password ? "Not allowed yet" : "Not allowed") + "</span>") +
-            '<button class="btn btn-secondary btn-sm" data-email="' + esc(s.email) + '" data-allow="' + (s.is_approved ? "" : "1") + '" onclick="setSender(this)">' + (s.is_approved ? "Block" : "Allow") + "</button></div>";
-        }).join("") || "—";
+        var senders = p.senders.filter(function (s) { return s.has_password || s.status === "blocked"; }).map(function (s) {
+          return '<div class="sender-row" style="margin-bottom:6px;"><span class="grow">' + esc(s.email) + "</span>" + senderBadge(s) +
+            '<button class="btn btn-secondary btn-sm" data-email="' + esc(s.email) + '" onclick="decide([this.dataset.email], ' + !s.is_approved + ')">' + (s.is_approved ? "Block" : "Allow") + "</button></div>";
+        }).join("") || '<span class="muted">None connected yet</span>';
         var status = !p.is_active ? '<span class="badge badge-failed">No access</span>'
           : p.has_signed_up ? '<span class="badge badge-sent">Has access</span>' : '<span class="badge badge-active">Hasn\'t signed in yet</span>';
         var button = function (label, action) { return '<button class="btn btn-secondary btn-sm" onclick="personAction(' + i + ", '" + action + '\')">' + label + "</button> "; };
@@ -1289,11 +1395,6 @@
         return "<tr><td><strong>" + esc(p.display_name || p.email) + "</strong>" + (p.is_admin ? ' <span class="admin-pill">Admin</span>' : "") + '<br><span class="muted">' + esc(p.email) + "</span></td><td>" +
           senders + "</td><td>" + status + '</td><td class="actions">' + actions + "</td></tr>";
       }).join("");
-      el("senderPerson").innerHTML = admin.people.filter(function (p) { return p.is_active; }).map(function (p) {
-        return '<option value="' + esc(p.email) + '">' + esc(p.display_name || p.email) + "</option>";
-      }).join("");
-      el("accessNotice").hidden = !waiting;
-      el("accessNotice").textContent = waiting === 1 ? "1 sending address is waiting for you to allow it." : waiting + " sending addresses are waiting for you to allow them.";
     }
 
     async function adminPost(url, body, done) {
@@ -1315,15 +1416,6 @@
       e.preventDefault();
       var res = await adminPost("/api/admin/people", { email: el("personEmail").value, display_name: el("personName").value, is_admin: el("personAdmin").checked }, "Access given");
       if (res.ok) { e.target.reset(); showLink(res.data); }
-    }
-    async function allowSender(e) {
-      e.preventDefault();
-      var res = await adminPost("/api/admin/senders", { email: el("senderEmail").value, staff_email: el("senderPerson").value }, "Address allowed");
-      if (res.ok) e.target.reset();
-    }
-    function setSender(btn) {
-      var allow = !!btn.dataset.allow;
-      adminPost("/api/admin/senders/update", { email: btn.dataset.email, is_approved: allow }, allow ? "Address allowed" : "Address blocked");
     }
     async function personAction(index, action) {
       var p = admin.people[index];

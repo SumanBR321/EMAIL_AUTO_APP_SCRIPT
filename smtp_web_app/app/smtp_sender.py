@@ -1,4 +1,4 @@
-"""Gmail SMTP sender with HTML formatting, styled Unsubscribe button, and attachments."""
+"""Builds emails and sends them through Gmail SMTP."""
 import html
 import mimetypes
 import smtplib
@@ -18,20 +18,16 @@ def render_merge_fields(template: str, name: str, company: str, as_html: bool = 
     return template.replace("{{name}}", name).replace("{{company}}", company)
 
 
-def build_email_html(body_html: str, agency_name: str, postal_address: str, unsub_url: str) -> str:
-    """Wrap campaign HTML body with a clean compliance footer and styled Unsubscribe button."""
+def build_email_html(body_html: str, agency_name: str, postal_address: str) -> str:
+    """Wrap the email body and add the sender's company name and address underneath."""
     safe_agency = html.escape(agency_name)
     safe_addr = html.escape(postal_address)
     footer = f"""
     <div style="margin-top:32px;padding-top:20px;border-top:1px solid #E4E4E4;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;font-size:12px;line-height:1.6;color:#6B6A6B;">
-      <p style="margin:0 0 12px 0;">
+      <p style="margin:0;">
         You received this notice regarding your vendor partnership with <strong style="color:#181818;">{safe_agency}</strong>.<br>
         {safe_addr}
       </p>
-      <a href="{unsub_url}"
-         style="display:inline-block;padding:9px 18px;background-color:#B8441D;color:#FFFFFF;text-decoration:none;border-radius:9999px;font-size:12px;font-weight:600;">
-        Unsubscribe
-      </a>
     </div>
     """
     return f"""<!DOCTYPE html>
@@ -75,9 +71,10 @@ def build_message(
     msg["Subject"] = " ".join(subject.split())  # a line break would be an invalid header
     if reply_to:
         msg["Reply-To"] = reply_to
+    # Mail apps such as Gmail use these to show their own Unsubscribe link beside the sender.
     msg["List-Unsubscribe"] = f"<{unsub_url}>"
     msg["List-Unsubscribe-Post"] = "List-Unsubscribe=One-Click"
-    msg.set_content(f"{html_to_text(html_body)}\n\nUnsubscribe: {unsub_url}\n")
+    msg.set_content(html_to_text(html_body) + "\n")
     msg.add_alternative(html_body, subtype="html")
 
     for path in attachments:

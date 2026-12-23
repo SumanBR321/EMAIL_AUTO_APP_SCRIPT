@@ -488,7 +488,7 @@ def _dispatch_worker(campaign_id: str, staff_email: str):
                 sender_name=f"{staff.display_name} - {settings.AGENCY_NAME}" if staff.display_name else settings.AGENCY_NAME,
                 recipient_email=rec.recipient_email,
                 subject=render_merge_fields(campaign.subject, rec.recipient_name, rec.company_name, as_html=False),
-                html_body=build_email_html(body, settings.AGENCY_NAME, settings.AGENCY_POSTAL_ADDRESS, unsub_url),
+                html_body=build_email_html(body, settings.AGENCY_NAME, settings.AGENCY_POSTAL_ADDRESS),
                 unsub_url=unsub_url,
                 attachments=attachments,
                 reply_to=staff.reply_to,
