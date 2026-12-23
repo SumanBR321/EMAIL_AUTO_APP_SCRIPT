@@ -13,7 +13,7 @@ from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
-from sqlalchemy import func
+from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
@@ -36,6 +36,7 @@ from app.smtp_sender import build_email_html, render_merge_fields, send_via_gmai
 settings = get_settings()
 app = FastAPI(title=settings.APP_NAME)
 templates = Jinja2Templates(directory=str(Path(__file__).resolve().parent.parent / "templates"))
+MAX_CONTACTS_LISTED = 1000
 EMAIL_REGEX = re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
 
 
@@ -100,6 +101,41 @@ def get_remaining_quota(db: Session, staff_email: str) -> int:
         or 0
     )
     return max(0, settings.DAILY_LIMIT - int(sent_24h))
+
+
+def save_contacts(db: Session, items: List["ContactInput"]):
+    """Add or update contacts using batched lookups. Returns (contacts by email, added, updated, invalid).
+
+    The caller commits. One lookup per contact is far too slow against a remote database.
+    """
+    cleaned, invalid = {}, 0
+    for item in items:
+        email = item.email.strip().lower()
+        if len(email) > 255 or not EMAIL_REGEX.match(email):
+            invalid += 1
+            continue
+        fields = cleaned.setdefault(email, {})
+        for key in ("name", "company", "tags"):
+            value = getattr(item, key).strip()[:255]
+            if value:
+                fields[key] = value
+
+    emails = list(cleaned)
+    by_email = {}
+    for i in range(0, len(emails), 500):
+        for contact in db.query(Contact).filter(Contact.email.in_(emails[i : i + 500])):
+            by_email[contact.email] = contact
+    updated = len(by_email)
+
+    for email, fields in cleaned.items():
+        contact = by_email.get(email)
+        if contact is None:
+            contact = by_email[email] = Contact(email=email)
+            db.add(contact)
+        for key, value in fields.items():
+            if getattr(contact, key) != value:
+                setattr(contact, key, value)
+    return by_email, len(cleaned) - updated, updated, invalid
 
 
 def require_staff(x_staff_email: Optional[str] = Header(default=None), db: Session = Depends(get_db)) -> Staff:
@@ -195,13 +231,24 @@ def list_contacts(
     db: Session = Depends(get_db),
 ):
     q = db.query(Contact)
-    if search.strip():
-        term = f"%{search.strip().lower()}%"
-        q = q.filter(
-            (Contact.email.ilike(term)) | (Contact.name.ilike(term)) | (Contact.company.ilike(term)) | (Contact.tags.ilike(term))
-        )
-    rows = q.order_by(Contact.updated_at.desc()).limit(1000).all()
+    term = search.strip()
+    if term:
+        columns = (Contact.email, Contact.name, Contact.company, Contact.tags)
+        q = q.filter(or_(*(col.icontains(term, autoescape=True) for col in columns)))
     cutoff = utcnow() - timedelta(days=settings.WINDOW_DAYS)
+    if eligible_only:
+        # Filter before the limit, so eligible contacts are never hidden behind ineligible ones.
+        q = q.filter(
+            Contact.is_suppressed.is_(False),
+            or_(
+                Contact.last_sent_at.is_(None),
+                Contact.last_sent_at <= cutoff,
+                Contact.last_status.not_in(("sent", "pending")),
+            ),
+        )
+    rows = q.order_by(Contact.updated_at.desc(), Contact.email).limit(MAX_CONTACTS_LISTED + 1).all()
+    truncated = len(rows) > MAX_CONTACTS_LISTED
+    rows = rows[:MAX_CONTACTS_LISTED]
 
     result = []
     for c in rows:
@@ -211,8 +258,6 @@ def list_contacts(
             and c.last_status in ("sent", "pending")
         )
         eligible = (not c.is_suppressed) and (not in_cooldown)
-        if eligible_only and not eligible:
-            continue
         result.append(
             {
                 "email": c.email,
@@ -225,38 +270,15 @@ def list_contacts(
                 "last_sent_at": c.last_sent_at.isoformat() if c.last_sent_at else None,
             }
         )
-    return {"contacts": result}
+    return {"contacts": result, "truncated": truncated}
 
 
 @app.post("/api/contacts/upsert")
 def upsert_contacts(contacts: List[ContactInput], staff: Staff = Depends(require_staff), db: Session = Depends(get_db)):
-    added, updated = 0, 0
-    for item in contacts:
-        email = item.email.strip().lower()
-        if not EMAIL_REGEX.match(email):
-            continue
-        existing = db.query(Contact).filter(Contact.email == email).first()
-        if existing:
-            if item.name:
-                existing.name = item.name.strip()
-            if item.company:
-                existing.company = item.company.strip()
-            if item.tags:
-                existing.tags = item.tags.strip()
-            updated += 1
-        else:
-            db.add(
-                Contact(
-                    email=email,
-                    name=item.name.strip(),
-                    company=item.company.strip(),
-                    tags=item.tags.strip(),
-                )
-            )
-            added += 1
+    _, added, updated, invalid = save_contacts(db, contacts)
     db.commit()
     log_activity(db, staff.email, "admin" if staff.is_admin else "staff", "contacts", "contacts_saved", details={"added": added, "updated": updated})
-    return {"ok": True, "added": added, "updated": updated}
+    return {"ok": True, "added": added, "updated": updated, "invalid": invalid}
 
 
 # ---------------------------------------------------------------------------
@@ -293,13 +315,15 @@ def preview_campaign(req: PreviewRequest, staff: Staff = Depends(require_staff),
     valid = invalid = duplicate = suppressed = recently_contacted = sendable = 0
     seen = set()
     recipients_preview = []
+    # Everyone previewed is also saved to the directory.
+    saved, _, _, _ = save_contacts(db, req.contacts)
 
     for item in req.contacts:
         email = item.email.strip().lower()
         name = item.name.strip()
         company = item.company.strip()
 
-        if not email or not EMAIL_REGEX.match(email):
+        if email not in saved:
             invalid += 1
             recipients_preview.append({"email": email or "invalid", "name": name, "company": company, "status": "invalid"})
             continue
@@ -309,18 +333,7 @@ def preview_campaign(req: PreviewRequest, staff: Staff = Depends(require_staff),
         seen.add(email)
         valid += 1
 
-        # Save/update contact in directory automatically
-        contact = db.query(Contact).filter(Contact.email == email).first()
-        if not contact:
-            contact = Contact(email=email, name=name, company=company, tags=item.tags.strip())
-            db.add(contact)
-            db.flush()
-        else:
-            if name:
-                contact.name = name
-            if company:
-                contact.company = company
-
+        contact = saved[email]
         if contact.is_suppressed:
             suppressed += 1
             recipients_preview.append({"email": email, "name": name, "company": company, "status": "suppressed"})
@@ -371,6 +384,34 @@ def preview_campaign(req: PreviewRequest, staff: Staff = Depends(require_staff),
         "sendable": sendable,
         "recipients": recipients_preview[:100],
     }
+
+
+_workers = {}  # campaign_id -> latest dispatch thread in this process
+_workers_lock = threading.Lock()
+
+
+def _is_sending(campaign_id: str) -> bool:
+    thread = _workers.get(campaign_id)
+    return bool(thread and thread.is_alive())
+
+
+def _dispatch_after(previous: Optional[threading.Thread], campaign_id: str, staff_email: str):
+    """Wait for any earlier worker to finish, so a quick pause and resume never sends twice."""
+    if previous:
+        previous.join()
+    _dispatch_worker(campaign_id, staff_email)
+
+
+def _change_status(db: Session, campaign_id: str, allowed: tuple, new_status: str, error: str):
+    """Move a campaign to new_status only if it is in an allowed status right now."""
+    changed = (
+        db.query(Campaign)
+        .filter(Campaign.campaign_id == campaign_id, Campaign.status.in_(allowed))
+        .update({"status": new_status}, synchronize_session=False)
+    )
+    db.commit()
+    if not changed:
+        raise HTTPException(status_code=409, detail=error)
 
 
 def _dispatch_worker(campaign_id: str, staff_email: str):
@@ -477,33 +518,48 @@ def start_campaign(campaign_id: str, staff: Staff = Depends(require_staff), db: 
     campaign = db.query(Campaign).filter(Campaign.campaign_id == campaign_id).first()
     if not campaign:
         raise HTTPException(status_code=404, detail="Campaign not found.")
-    campaign.status = "active"
-    db.commit()
-    log_activity(db, staff.email, "admin" if staff.is_admin else "staff", "campaign", "campaign_started", campaign_id)
+    if not campaign.total_count:
+        raise HTTPException(status_code=400, detail="This campaign has no one to send to.")
+    staff_email, role = staff.email, "admin" if staff.is_admin else "staff"
 
-    t = threading.Thread(target=_dispatch_worker, args=(campaign_id, staff.email), daemon=True)
-    t.start()
+    with _workers_lock:
+        others = db.query(Campaign.campaign_id).filter(
+            Campaign.staff_email == staff_email, Campaign.status == "active", Campaign.campaign_id != campaign_id
+        )
+        if any(_is_sending(other_id) for (other_id,) in others):
+            raise HTTPException(status_code=409, detail="Another campaign is still sending. Wait for it to finish, or stop it first.")
+        # "active" with no worker means the server restarted mid-send, so it may be picked up again.
+        allowed = ("draft", "paused") if _is_sending(campaign_id) else ("draft", "paused", "active")
+        _change_status(db, campaign_id, allowed, "active", "This campaign is already sending or has finished.")
+        t = threading.Thread(target=_dispatch_after, args=(_workers.get(campaign_id), campaign_id, staff_email), daemon=True)
+        _workers[campaign_id] = t
+        t.start()
+    log_activity(db, staff_email, role, "campaign", "campaign_started", campaign_id)
     return {"ok": True, "status": "active"}
 
 
 @app.post("/api/campaigns/{campaign_id}/pause")
 def pause_campaign(campaign_id: str, staff: Staff = Depends(require_staff), db: Session = Depends(get_db)):
-    campaign = db.query(Campaign).filter(Campaign.campaign_id == campaign_id).first()
-    if not campaign:
-        raise HTTPException(status_code=404, detail="Campaign not found.")
-    campaign.status = "paused"
-    db.commit()
+    _change_status(db, campaign_id, ("active",), "paused", "Only a campaign that is sending can be paused.")
     return {"ok": True, "status": "paused"}
 
 
 @app.post("/api/campaigns/{campaign_id}/stop")
 def stop_campaign(campaign_id: str, staff: Staff = Depends(require_staff), db: Session = Depends(get_db)):
-    campaign = db.query(Campaign).filter(Campaign.campaign_id == campaign_id).first()
-    if not campaign:
-        raise HTTPException(status_code=404, detail="Campaign not found.")
-    campaign.status = "stopped"
-    db.commit()
+    _change_status(db, campaign_id, ("active", "paused"), "stopped", "This campaign is not sending.")
     return {"ok": True, "status": "stopped"}
+
+
+@app.get("/api/campaigns/current")
+def current_campaign(staff: Staff = Depends(require_staff), db: Session = Depends(get_db)):
+    """The caller's latest unfinished campaign, so the Dispatch page survives a refresh."""
+    row = (
+        db.query(Campaign.campaign_id)
+        .filter(Campaign.staff_email == staff.email, Campaign.status.in_(("active", "paused")))
+        .order_by(Campaign.updated_at.desc())
+        .first()
+    )
+    return {"campaign_id": row[0] if row else None}
 
 
 @app.get("/api/campaigns/{campaign_id}/status")
@@ -522,6 +578,7 @@ def campaign_status(campaign_id: str, staff: Staff = Depends(require_staff), db:
         "campaign_id": campaign.campaign_id,
         "name": campaign.name,
         "status": campaign.status,
+        "interrupted": campaign.status == "active" and not _is_sending(campaign_id),
         "total_count": campaign.total_count,
         "sent_count": campaign.sent_count,
         "failed_count": campaign.failed_count,

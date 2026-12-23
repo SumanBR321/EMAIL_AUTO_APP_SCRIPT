@@ -38,3 +38,6 @@ uploads/
 *.key
 secrets.*
 .clasp.json
+
+.claude
+.impeccable

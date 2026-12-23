@@ -1,3 +1,5 @@
+{# Raw: {{name}} and {{company}} are email merge fields for the browser, not Jinja variables. #}
+{%- raw -%}
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -9,8 +11,8 @@
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
   <style>
     :root {
-      --color-primary: #E2653B;
-      --color-primary-hover: #CF562E;
+      --color-primary: #B8441D;
+      --color-primary-hover: #A83C18;
       --color-primary-soft: #F0C0B8;
       --color-primary-tint: rgba(226, 101, 59, 0.12);
       --color-bg-canvas: #F8F8F7;
@@ -21,7 +23,7 @@
       --color-border-dark: #333333;
       --color-text-primary: #181818;
       --color-text-secondary: #282828;
-      --color-text-muted: #878687;
+      --color-text-muted: #6B6A6B;
       --color-text-inverse: #FFFFFF;
       --color-text-inverse-muted: #A8A7A8;
       --radius-card-lg: 24px;
@@ -74,7 +76,7 @@
       color: var(--color-text-muted); cursor: pointer; white-space: nowrap;
       display: inline-flex; align-items: center; gap: 6px; transition: all 0.15s ease;
     }
-    .nav-pill-btn:hover:not(:disabled) { color: var(--color-text-primary); }
+    .nav-pill-btn:hover:not(:disabled):not(.active) { color: var(--color-text-primary); }
     .nav-pill-btn.active { background: var(--color-surface-dark); color: var(--color-text-inverse); }
     .nav-pill-btn:disabled { opacity: 0.4; cursor: not-allowed; }
 
@@ -126,6 +128,8 @@
       background: #FFFFFF; border-color: var(--color-primary); box-shadow: 0 0 0 3px rgba(226, 101, 59, 0.12);
     }
 
+    .input-text::placeholder, .textarea-input::placeholder { color: var(--color-text-muted); opacity: 1; }
+
     /* Rich HTML Editor */
     .editor-toolbar {
       display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
@@ -163,8 +167,10 @@
 
     .dropzone {
       border: 2px dashed var(--color-border); border-radius: var(--radius-inner);
-      padding: 20px 16px; text-align: center; background: #FAFAFA; cursor: pointer;
+      padding: 20px 16px; min-height: 132px; text-align: center; background: #FAFAFA; cursor: pointer;
+      display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
     }
+    .dropzone-hint { font-size: 12px; color: var(--color-text-muted); }
     .dropzone:hover { border-color: var(--color-primary); background: rgba(226, 101, 59, 0.04); }
 
     .chip-list { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
@@ -182,9 +188,9 @@
 
     .badge { display: inline-flex; padding: 3px 10px; border-radius: var(--radius-pill); font-size: 11px; font-weight: 500; }
     .badge-sent { background: rgba(24, 24, 24, 0.08); color: #181818; }
-    .badge-active { background: rgba(226, 101, 59, 0.14); color: #C94D24; }
+    .badge-active { background: rgba(226, 101, 59, 0.14); color: #A83C18; }
     .badge-suppressed { background: var(--color-primary-soft); color: #181818; }
-    .badge-failed { background: rgba(226, 101, 59, 0.18); color: #B84520; }
+    .badge-failed { background: rgba(226, 101, 59, 0.18); color: #A83C18; }
 
     .progress-track { width: 100%; height: 10px; background: var(--color-border); border-radius: var(--radius-pill); overflow: hidden; margin: 12px 0; }
     .progress-fill { height: 100%; background: var(--color-primary); width: 0%; transition: width 0.3s ease; }
@@ -197,7 +203,27 @@
       display: none; align-items: center; justify-content: center; z-index: 1000; padding: 20px;
     }
     .modal-backdrop.active { display: flex; }
-    .modal-card { background: #FFFFFF; border-radius: var(--radius-card-lg); width: 100%; max-width: 500px; padding: 28px; box-shadow: var(--shadow-floating); }
+    .modal-card { background: #FFFFFF; border-radius: var(--radius-card-lg); width: 100%; max-width: 500px; max-height: 100%; overflow-y: auto; padding: 28px; box-shadow: var(--shadow-floating); }
+    .modal-card h3 { font-size: 18px; margin-bottom: 6px; }
+    .modal-lead { font-size: 13px; color: var(--color-text-muted); margin-bottom: 16px; }
+    .modal-actions { display: flex; justify-content: flex-end; gap: 10px; flex-wrap: wrap; margin-top: 20px; }
+    .modal-card a, .link-btn { color: var(--color-primary); font-weight: 500; text-decoration: underline; }
+    .link-btn { background: none; border: none; padding: 0; font-family: inherit; font-size: 12px; cursor: pointer; }
+    .steps { list-style: none; counter-reset: step; display: flex; flex-direction: column; gap: 14px; }
+    .steps li { counter-increment: step; position: relative; padding-left: 40px; font-size: 13px; }
+    .steps li::before {
+      content: counter(step); position: absolute; left: 0; top: 0; width: 26px; height: 26px; border-radius: 50%;
+      background: var(--color-surface-dark); color: #FFFFFF; font-size: 12px; font-weight: 600;
+      display: flex; align-items: center; justify-content: center;
+    }
+    .steps strong { display: block; font-size: 14px; font-weight: 600; }
+    .help-note { font-size: 12px; color: var(--color-text-muted); background: var(--color-bg-canvas); border-radius: var(--radius-inner); padding: 12px 14px; margin-top: 16px; }
+
+    .empty-state { text-align: center; padding: 56px 24px; }
+    .empty-state h3 { font-size: 18px; font-weight: 500; margin-bottom: 6px; }
+    .empty-state p { color: var(--color-text-muted); margin-bottom: 20px; }
+    .notice { background: var(--color-primary-tint); border-radius: var(--radius-inner); padding: 12px 16px; font-size: 13px; margin-bottom: 20px; }
+    [hidden] { display: none !important; }
 
     .toast-container { position: fixed; bottom: 24px; right: 24px; z-index: 1050; display: flex; flex-direction: column; gap: 8px; }
     .toast { background: var(--color-surface-dark); color: #FFFFFF; border-radius: var(--radius-pill); padding: 10px 18px; font-size: 13px; }
@@ -231,8 +257,8 @@
     <nav class="nav-pill-container">
       <button class="nav-pill-btn active" data-view="compose">Compose</button>
       <button class="nav-pill-btn" data-view="contacts">Saved Contacts</button>
-      <button class="nav-pill-btn" data-view="preview" id="navPreviewBtn" disabled>Preview</button>
-      <button class="nav-pill-btn" data-view="dispatch" id="navDispatchBtn" disabled>Dispatch</button>
+      <button class="nav-pill-btn" data-view="preview">Preview</button>
+      <button class="nav-pill-btn" data-view="dispatch">Dispatch</button>
       <button class="nav-pill-btn" data-view="suppression" id="navSuppressionBtn" style="display:none;">Suppression</button>
       <button class="nav-pill-btn" data-view="activity" id="navActivityBtn" style="display:none;">Activity Audit</button>
     </nav>
@@ -258,7 +284,10 @@
           <h2 class="page-title" id="greetingTitle">Good day</h2>
           <p class="page-subtitle">Format HTML emails, attach documents, and send up to 500/day via Gmail SMTP.</p>
         </div>
-        <button class="btn btn-secondary" onclick="openProfileModal()">SMTP Settings</button>
+        <div style="display:flex; gap:10px; flex-wrap:wrap;">
+          <button class="btn btn-secondary" onclick="openModal('welcomeModal')">How It Works</button>
+          <button class="btn btn-secondary" onclick="openProfileModal()">SMTP Settings</button>
+        </div>
       </div>
 
       <div class="bento-grid">
@@ -307,6 +336,7 @@
               <label class="form-label">Recipients (CSV, Paste, or Saved Contacts)</label>
               <div class="dropzone" onclick="document.getElementById('csvFileInput').click()" style="margin-bottom:10px;">
                 <p style="font-weight:500; font-size:13px;">Upload CSV (email, name, company)</p>
+                <p class="dropzone-hint" id="csvStatus" aria-live="polite">Contacts are saved online to Saved Contacts.</p>
                 <input type="file" id="csvFileInput" accept=".csv" style="display:none;" onchange="handleCsvUpload(event)">
               </div>
               <textarea id="rawContactsPaste" class="textarea-input" style="min-height:85px; font-size:12px;" placeholder="alice@acme.com, Alice, Acme Corp" oninput="updateParsedCount()"></textarea>
@@ -330,12 +360,12 @@
         </div>
         <div style="display:flex; gap:10px; flex-wrap:wrap;">
           <button class="btn btn-secondary" onclick="selectAllContacts(true)">Select All Eligible</button>
-          <button class="btn btn-primary" onclick="loadSelectedIntoCompose()">Use Selected in Compose &rarr;</button>
+          <button class="btn btn-primary" id="btnUseSelected" onclick="loadSelectedIntoCompose()" disabled>Use Selected in Compose &rarr;</button>
         </div>
       </div>
       <div class="card">
         <div style="display:flex; gap:12px; margin-bottom:14px; flex-wrap:wrap;">
-          <input type="text" id="contactsSearchInput" class="input-text" style="max-width:340px;" placeholder="Search email, name, company..." oninput="loadSavedContacts()">
+          <input type="text" id="contactsSearchInput" class="input-text" style="max-width:340px;" placeholder="Search email, name, company..." aria-label="Search saved contacts" oninput="searchSavedContacts()">
           <label style="display:flex; align-items:center; gap:6px; font-size:13px;">
             <input type="checkbox" id="eligibleOnlyCheck" onchange="loadSavedContacts()"> Eligible only
           </label>
@@ -344,13 +374,14 @@
           <table class="data-table">
             <thead>
               <tr>
-                <th><input type="checkbox" onchange="selectAllContacts(this.checked)"></th>
+                <th><input type="checkbox" id="selectAllCheck" aria-label="Select all eligible contacts shown" onchange="selectAllContacts(this.checked)"></th>
                 <th>Email</th><th>Name</th><th>Company</th><th>Status</th>
               </tr>
             </thead>
             <tbody id="savedContactsBody"></tbody>
           </table>
         </div>
+        <p id="contactsNote" style="font-size:13px; color:var(--color-text-muted); padding:14px 14px 0;" aria-live="polite"></p>
       </div>
     </section>
 
@@ -359,13 +390,20 @@
       <div class="page-intro">
         <div>
           <h2 class="page-title">Validation Preview</h2>
-          <p class="page-subtitle">Review or uncheck specific recipients before background dispatch.</p>
+          <p class="page-subtitle">Check who will receive this email before you start sending.</p>
         </div>
         <div style="display:flex; gap:10px;">
           <button class="btn btn-secondary" onclick="switchView('compose')">&larr; Back</button>
-          <button class="btn btn-primary" id="btnStartDispatch" onclick="startDispatch()">Start Background Dispatch &rarr;</button>
+          <button class="btn btn-primary" id="btnStartDispatch" onclick="startDispatch()" disabled>Start Background Dispatch &rarr;</button>
         </div>
       </div>
+      <div class="card empty-state" id="previewEmpty">
+        <h3>Nothing to preview yet</h3>
+        <p>Write your email and add recipients in Compose, then click Validate &amp; Preview.</p>
+        <button class="btn btn-primary" onclick="switchView('compose')">Go to Compose</button>
+      </div>
+      <div id="previewContent" hidden>
+      <div class="notice" id="previewNotice" role="status" hidden></div>
       <div class="bento-grid" style="margin-bottom:20px;">
         <div class="card" style="grid-column: span 3;"><div class="metric-label">Total</div><div class="metric-value tabular-nums" id="prevTotalCount">0</div></div>
         <div class="card" style="grid-column: span 3;"><div class="metric-label">Sendable</div><div class="metric-value tabular-nums" id="prevSendableCount" style="color:var(--color-primary);">0</div></div>
@@ -380,6 +418,7 @@
           </table>
         </div>
       </div>
+      </div>
     </section>
 
     <!-- DISPATCH -->
@@ -390,7 +429,12 @@
           <p class="page-subtitle">Sending continues on the server even if you close this tab.</p>
         </div>
       </div>
-      <div class="bento-grid">
+      <div class="card empty-state" id="dispatchEmpty">
+        <h3>Nothing is sending right now</h3>
+        <p>Preview an email first, then start it from the Preview page. Its progress will show here.</p>
+        <button class="btn btn-primary" onclick="switchView('compose')">Go to Compose</button>
+      </div>
+      <div class="bento-grid" id="dispatchContent" hidden>
         <div class="card" style="grid-column: span 8;">
           <div style="display:flex; justify-content:space-between; align-items:center;">
             <div>
@@ -398,10 +442,11 @@
               <h3 style="font-size:18px; margin-top:6px;" id="dispatchCampaignTitle">Campaign</h3>
             </div>
             <div style="display:flex; gap:8px;">
-              <button class="btn btn-secondary" onclick="pauseCampaign()">Pause</button>
-              <button class="btn btn-secondary" onclick="stopCampaign()">Stop</button>
+              <button class="btn btn-secondary" id="btnPause" onclick="togglePause()" disabled>Pause</button>
+              <button class="btn btn-secondary" id="btnStop" onclick="stopCampaign()" disabled>Stop</button>
             </div>
           </div>
+          <div class="notice" id="dispatchNotice" role="status" style="margin:16px 0 0;" hidden></div>
           <div class="progress-track"><div class="progress-fill" id="dispatchProgressBar"></div></div>
           <div style="display:flex; justify-content:space-between; font-size:12px; color:var(--color-text-muted); margin-bottom:20px;">
             <span>Sent: <strong id="dispatchSentCount" class="tabular-nums">0</strong></span>
@@ -447,11 +492,49 @@
       <h3 style="font-size:18px; margin-bottom:6px;">Gmail SMTP Settings</h3>
       <p style="font-size:13px; color:var(--color-text-muted); margin-bottom:16px;">Enter your 16-character Gmail App Password once. It is stored encrypted in the database.</p>
       <div class="form-group"><label class="form-label">Display Name</label><input type="text" id="profDisplayName" class="input-text"></div>
-      <div class="form-group"><label class="form-label">Gmail App Password</label><input type="password" id="profAppPassword" class="input-text" placeholder="xxxx xxxx xxxx xxxx"></div>
+      <div class="form-group"><div style="display:flex; justify-content:space-between; align-items:baseline;"><label class="form-label" for="profAppPassword">Gmail App Password</label><button type="button" class="link-btn" onclick="openModal('passwordHelpModal')">How do I get this?</button></div><input type="password" id="profAppPassword" class="input-text" autocomplete="off" placeholder="xxxx xxxx xxxx xxxx"></div>
       <div class="form-group"><label class="form-label">Reply-To (Optional)</label><input type="email" id="profReplyTo" class="input-text" placeholder="team@company.com"></div>
       <div style="display:flex; justify-content:flex-end; gap:10px;">
         <button class="btn btn-secondary" onclick="closeProfileModal()">Cancel</button>
         <button class="btn btn-primary" onclick="saveProfile()">Save Settings</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- FIRST-VISIT GUIDE -->
+  <div class="modal-backdrop" id="welcomeModal" role="dialog" aria-modal="true" aria-labelledby="welcomeTitle">
+    <div class="modal-card">
+      <h3 id="welcomeTitle">How ClearDispatch works</h3>
+      <p class="modal-lead">Send personalised emails to your vendors from your own Gmail, up to 500 a day.</p>
+      <ol class="steps">
+        <li><strong>Connect your Gmail</strong>You only do this once. You need a Gmail App Password, and we'll show you how to get it.</li>
+        <li><strong>Write your email</strong>Use {{name}} and {{company}} where each person's details should go.</li>
+        <li><strong>Add recipients</strong>Upload a CSV with email, name and company, or pick people from Saved Contacts.</li>
+        <li><strong>Validate, then send</strong>Click Validate &amp; Preview to see who will get it, then start sending. You can close the tab while it sends.</li>
+      </ol>
+      <div class="modal-actions">
+        <button class="btn btn-secondary" onclick="closeModal('welcomeModal')">Got It</button>
+        <button class="btn btn-primary" onclick="openModal('passwordHelpModal')">Connect Gmail &rarr;</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- GMAIL APP PASSWORD GUIDE -->
+  <div class="modal-backdrop" id="passwordHelpModal" role="dialog" aria-modal="true" aria-labelledby="passwordHelpTitle">
+    <div class="modal-card">
+      <h3 id="passwordHelpTitle">Get your Gmail App Password</h3>
+      <p class="modal-lead">This is a separate 16-character password that lets ClearDispatch send from your Gmail. Your normal Gmail password won't work here.</p>
+      <ol class="steps">
+        <li><strong>Sign in to the right Google account</strong>Use <span id="helpAccountEmail" style="font-weight:600;">your Gmail address</span>, the address your emails will come from.</li>
+        <li><strong>Turn on 2-Step Verification</strong>Google requires it first. Skip this if it's already on. <a href="https://support.google.com/accounts/answer/185839" target="_blank" rel="noopener">See Google's guide</a></li>
+        <li><strong>Open Google's App Passwords page</strong><a href="https://myaccount.google.com/apppasswords" target="_blank" rel="noopener">myaccount.google.com/apppasswords</a></li>
+        <li><strong>Create the password</strong>Type a name such as ClearDispatch and create it. Copy the 16 characters straight away, because you can't view them again later.</li>
+        <li><strong>Paste it into SMTP Settings</strong>Come back here, paste it and save. Spaces don't matter.</li>
+      </ol>
+      <p class="help-note">Can't see App Passwords? Google hides it for some work or school accounts, accounts with Advanced Protection, and accounts that use only security keys for 2-Step Verification. If you change your Google password later, create a new App Password.</p>
+      <div class="modal-actions">
+        <button class="btn btn-secondary" onclick="closeModal('passwordHelpModal')">Close</button>
+        <button class="btn btn-primary" onclick="openProfileModal()">I Have My Password &rarr;</button>
       </div>
     </div>
   </div>
@@ -472,13 +555,27 @@
   <div class="toast-container" id="toastContainer"></div>
 
   <script>
-    var state = { staff: null, attachments: [], campaignId: "", pollTimer: null, savedContacts: [] };
+    var state = {
+      staff: null, attachments: [], savedContacts: [], selected: {},
+      preview: null,    // { id, snapshot, sendable, started } from the last Validate & Preview
+      dispatch: null    // latest status of the campaign shown on the Dispatch page
+    };
+    var pollTimer = null, searchTimer = null, contactsRequest = 0;
+
+    function el(id) { return document.getElementById(id); }
+    function esc(v) {
+      return String(v == null ? "" : v).replace(/[&<>"']/g, function (c) { return "&#" + c.charCodeAt(0) + ";"; });
+    }
+    function plural(n, word) { return n + " " + word + (n === 1 ? "" : "s"); }
+    async function readJson(res) { try { return await res.json(); } catch (e) { return {}; } }
 
     window.addEventListener("DOMContentLoaded", function () {
       document.querySelectorAll(".nav-pill-btn").forEach(function (btn) {
         btn.addEventListener("click", function () { switchView(btn.getAttribute("data-view")); });
       });
-      loadContext();
+      document.addEventListener("keydown", function (e) { if (e.key === "Escape") closeModals(); });
+      loadContext().then(loadCurrentCampaign);
+      if (!localStorage.getItem("clearDispatchGuideSeen")) openModal("welcomeModal");
     });
 
     function switchView(name) {
@@ -488,6 +585,7 @@
         b.classList.toggle("active", b.getAttribute("data-view") === name);
       });
       if (name === "contacts") loadSavedContacts();
+      if (name === "preview") renderPreviewState();
       if (name === "suppression") loadSuppression();
       if (name === "activity") loadActivity();
     }
@@ -502,6 +600,8 @@
       document.getElementById("cardQuotaRemaining").textContent = ctx.remainingQuota;
       document.getElementById("profDisplayName").value = ctx.displayName;
       document.getElementById("profReplyTo").value = ctx.replyTo || "";
+      el("profAppPassword").placeholder = ctx.hasAppPassword ? "Saved. Leave blank to keep it." : "xxxx xxxx xxxx xxxx";
+      el("helpAccountEmail").textContent = ctx.callerEmail;
       if (ctx.isAdmin) {
         document.getElementById("adminBadge").style.display = "inline-block";
         document.getElementById("navSuppressionBtn").style.display = "inline-flex";
@@ -537,30 +637,96 @@
       state.attachments.forEach(function (f, idx) {
         var chip = document.createElement("span");
         chip.className = "file-chip";
-        chip.innerHTML = f.filename + ' <button type="button" onclick="removeAttachment(' + idx + ')">&times;</button>';
+        chip.innerHTML = esc(f.filename) + ' <button type="button" onclick="removeAttachment(' + idx + ')">&times;</button>';
         box.appendChild(chip);
       });
     }
     function removeAttachment(idx) { state.attachments.splice(idx, 1); renderAttachmentChips(); }
 
-    function handleCsvUpload(e) {
+    async function handleCsvUpload(e) {
       var file = e.target.files[0];
+      e.target.value = "";  // so the same file can be chosen again after fixing it
       if (!file) return;
-      var reader = new FileReader();
-      reader.onload = function (ev) {
-        var lines = ev.target.result.split(/\r?\n/).filter(function (l) { return l.includes("@"); });
-        document.getElementById("rawContactsPaste").value = lines.join("\n");
-        updateParsedCount();
-      };
-      reader.readAsText(file);
+      var parsed = parseCsv(await file.text());
+      if (!parsed.contacts.length) {
+        el("csvStatus").textContent = "No email addresses found in " + file.name + ".";
+        return;
+      }
+      el("rawContactsPaste").value = parsed.contacts.map(contactLine).join("\n");
+      updateParsedCount();
+      el("csvStatus").textContent = "Saving " + plural(parsed.contacts.length, "contact") + " online...";
+      try {
+        var res = await fetch("/api/contacts/upsert", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(parsed.contacts)
+        });
+        var data = await readJson(res);
+        if (!res.ok) throw new Error();
+        var skipped = parsed.skipped + data.invalid;
+        el("csvStatus").textContent = file.name + ": " + plural(data.added + data.updated, "contact") + " saved online (" + data.added + " new)" +
+          (skipped ? ". " + plural(skipped, "row") + " skipped, no valid email." : ".");
+      } catch (err) {
+        el("csvStatus").textContent = "Couldn't save these contacts online. Check your connection and upload the file again.";
+      }
     }
+
+    // Reads quoted values, comma/semicolon/tab files, and columns in any order when there is a header row.
+    function parseCsv(text) {
+      text = text.replace(/^\uFEFF/, "");
+      var firstLine = text.split(/\r?\n/, 1)[0];
+      var delim = [",", ";", "\t"].sort(function (a, b) { return firstLine.split(b).length - firstLine.split(a).length; })[0];
+      var rows = [], row = [], cell = "", quoted = false;
+      for (var i = 0; i < text.length; i++) {
+        var ch = text[i];
+        if (quoted) {
+          if (ch !== '"') cell += ch;
+          else if (text[i + 1] === '"') { cell += '"'; i++; }
+          else quoted = false;
+        } else if (ch === '"' && !cell.trim()) { quoted = true; cell = ""; }
+        else if (ch === delim) { row.push(cell); cell = ""; }
+        else if (ch === "\n") { row.push(cell); rows.push(row); row = []; cell = ""; }
+        else cell += ch;
+      }
+      row.push(cell); rows.push(row);
+      rows = rows.map(function (r) { return r.map(function (c) { return c.replace(/\s+/g, " ").trim(); }); })
+                 .filter(function (r) { return r.some(Boolean); });
+      if (!rows.length) return { contacts: [], skipped: 0 };
+
+      var first = rows[0], cols;
+      if (!first.some(function (c) { return c.includes("@"); })) {
+        var find = function (re, not) { return first.findIndex(function (h, i) { return re.test(h) && i !== not; }); };
+        var company = find(/company|organi[sz]ation|business|vendor/i);
+        cols = { email: find(/e-?mail/i), company: company, name: find(/name|contact/i, company) };
+        var given = find(/first.?name/i), family = find(/last.?name|surname/i);
+        if (given >= 0) { cols.name = given; cols.family = family; }
+        rows.shift();
+      }
+      if (!cols || cols.email < 0) {
+        var sample = rows.find(function (r) { return r.some(function (c) { return c.includes("@"); }); }) || [];
+        var at = sample.findIndex(function (c) { return c.includes("@"); });
+        var rest = [0, 1, 2].filter(function (n) { return n !== at; });
+        cols = { email: at, name: rest[0], company: rest[1] };
+      }
+      var contacts = [], skipped = 0;
+      rows.forEach(function (r) {
+        var email = r[cols.email] || "";
+        if (!/^[^\s@,]+@[^\s@,]+\.[^\s@,]+$/.test(email)) { skipped++; return; }
+        var name = [r[cols.name], r[cols.family]].filter(Boolean).join(" ");
+        contacts.push({ email: email, name: name, company: r[cols.company] || "" });
+      });
+      return { contacts: contacts, skipped: skipped };
+    }
+
+    // One "email, name, company" line. Only the company may contain commas.
+    function contactLine(c) { return [c.email, (c.name || "").replace(/\s*,\s*/g, " "), c.company || ""].join(", "); }
 
     function getParsedContacts() {
       var raw = document.getElementById("rawContactsPaste").value.trim();
       if (!raw) return [];
       return raw.split("\n").map(function (l) {
         var p = l.split(",").map(function (x) { return x.trim(); });
-        return { email: p[0] || "", name: p[1] || "", company: p[2] || "" };
+        return { email: p[0] || "", name: p[1] || "", company: p.slice(2).join(", ") };
       }).filter(function (c) { return c.email.includes("@"); });
     }
 
@@ -570,57 +736,102 @@
       document.getElementById("btnPreviewBatch").disabled = count === 0;
     }
 
+    function searchSavedContacts() {
+      clearTimeout(searchTimer);
+      searchTimer = setTimeout(loadSavedContacts, 250);
+    }
+
     async function loadSavedContacts() {
-      var q = encodeURIComponent(document.getElementById("contactsSearchInput").value || "");
-      var elig = document.getElementById("eligibleOnlyCheck").checked;
-      var res = await fetch("/api/contacts?search=" + q + "&eligible_only=" + elig);
-      var data = await res.json();
-      state.savedContacts = data.contacts || [];
-      var tbody = document.getElementById("savedContactsBody");
+      clearTimeout(searchTimer);
+      var request = ++contactsRequest;
+      var search = el("contactsSearchInput").value.trim();
+      var eligibleOnly = el("eligibleOnlyCheck").checked;
+      el("contactsNote").textContent = "Loading...";
+      var res, data;
+      try {
+        res = await fetch("/api/contacts?search=" + encodeURIComponent(search) + "&eligible_only=" + eligibleOnly);
+        data = await readJson(res);
+      } catch (e) { res = { ok: false }; }
+      if (request !== contactsRequest) return;  // a newer search has replaced this one
+      if (!res.ok) { el("contactsNote").textContent = "Couldn't load contacts. Please try again."; return; }
+
+      state.savedContacts = data.contacts;
+      var tbody = el("savedContactsBody");
       tbody.innerHTML = "";
       state.savedContacts.forEach(function (c, i) {
+        if (!c.eligible) delete state.selected[c.email];
         var status = c.is_suppressed ? '<span class="badge badge-suppressed">Suppressed</span>'
           : c.in_cooldown ? '<span class="badge badge-failed">Cooldown</span>'
           : '<span class="badge badge-sent">Eligible</span>';
         var tr = document.createElement("tr");
-        tr.innerHTML = '<td><input type="checkbox" class="contact-chk" data-idx="' + i + '" ' + (c.eligible ? '' : 'disabled') + '></td>' +
-          '<td>' + c.email + '</td><td>' + (c.name || "—") + '</td><td>' + (c.company || "—") + '</td><td>' + status + '</td>';
+        tr.innerHTML = '<td><input type="checkbox" class="contact-chk" data-idx="' + i + '" aria-label="Select ' + esc(c.email) + '" onchange="toggleContact(this)" ' +
+          (c.eligible ? '' : 'disabled') + (state.selected[c.email] ? ' checked' : '') + '></td>' +
+          '<td>' + esc(c.email) + '</td><td>' + (esc(c.name) || "—") + '</td><td>' + (esc(c.company) || "—") + '</td><td>' + status + '</td>';
         tbody.appendChild(tr);
       });
+      el("contactsNote").textContent = data.truncated ? "Showing the first " + data.contacts.length + " contacts. Search to find others."
+        : data.contacts.length ? plural(data.contacts.length, "contact")
+        : search || eligibleOnly ? "No contacts match."
+        : "No saved contacts yet. Upload a CSV in Compose to add some.";
+      renderSelection();
+    }
+
+    function toggleContact(cb) {
+      var c = state.savedContacts[parseInt(cb.getAttribute("data-idx"), 10)];
+      if (cb.checked) state.selected[c.email] = c; else delete state.selected[c.email];
+      renderSelection();
     }
 
     function selectAllContacts(checked) {
-      document.querySelectorAll(".contact-chk:not(:disabled)").forEach(function (cb) { cb.checked = checked; });
+      document.querySelectorAll(".contact-chk:not(:disabled)").forEach(function (cb) { cb.checked = checked; toggleContact(cb); });
+    }
+
+    // Ticked contacts stay selected while you search for more.
+    function renderSelection() {
+      var count = Object.keys(state.selected).length;
+      var boxes = Array.from(document.querySelectorAll(".contact-chk:not(:disabled)"));
+      el("selectAllCheck").checked = boxes.length > 0 && boxes.every(function (cb) { return cb.checked; });
+      el("btnUseSelected").disabled = count === 0;
+      el("btnUseSelected").textContent = "Use " + (count ? count + " " : "") + "Selected in Compose \u2192";
     }
 
     function loadSelectedIntoCompose() {
-      var lines = [];
-      document.querySelectorAll(".contact-chk:checked").forEach(function (cb) {
-        var c = state.savedContacts[parseInt(cb.getAttribute("data-idx"), 10)];
-        lines.push(c.email + ", " + (c.name || "") + ", " + (c.company || ""));
-      });
-      if (!lines.length) { showToast("Select at least one eligible contact."); return; }
-      document.getElementById("rawContactsPaste").value = lines.join("\n");
+      var chosen = Object.values(state.selected);
+      if (!chosen.length) return;
+      el("rawContactsPaste").value = chosen.map(contactLine).join("\n");
+      state.selected = {};
       updateParsedCount();
       switchView("compose");
-      showToast("Loaded " + lines.length + " contact(s) into Compose");
+      showToast("Loaded " + chosen.length + " contact(s) into Compose");
+    }
+
+    function composePayload() {
+      return {
+        name: el("campaignName").value,
+        subject: el("emailSubject").value,
+        body_html: el("emailBodyEditor").innerHTML,
+        contacts: getParsedContacts(),
+        attachment_paths: state.attachments.map(function (a) { return a.path; })
+      };
     }
 
     async function runBatchPreview() {
-      var contacts = getParsedContacts();
-      var res = await fetch("/api/campaigns/preview", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          name: document.getElementById("campaignName").value,
-          subject: document.getElementById("emailSubject").value,
-          body_html: document.getElementById("emailBodyEditor").innerHTML,
-          contacts: contacts,
-          attachment_paths: state.attachments.map(function (a) { return a.path; })
-        })
-      });
-      var data = await res.json();
-      state.campaignId = data.campaign_id;
+      if (!el("emailSubject").value.trim()) { showToast("Add an email subject first."); return; }
+      if (!el("emailBodyEditor").textContent.trim()) { showToast("Write your email first."); return; }
+      var snapshot = JSON.stringify(composePayload());
+      var btn = el("btnPreviewBatch"), label = btn.innerHTML;
+      btn.disabled = true;
+      btn.textContent = "Checking...";
+      var res, data;
+      try {
+        res = await fetch("/api/campaigns/preview", { method: "POST", headers: { "Content-Type": "application/json" }, body: snapshot });
+        data = await readJson(res);
+      } catch (e) { res = { ok: false }; }
+      btn.innerHTML = label;
+      updateParsedCount();
+      if (!res.ok) { showToast("Couldn't validate this email. Please try again."); return; }
+
+      state.preview = { id: data.campaign_id, snapshot: snapshot, sendable: data.sendable, started: false };
       document.getElementById("prevTotalCount").textContent = data.total;
       document.getElementById("prevSendableCount").textContent = data.sendable;
       document.getElementById("prevSuppressedCount").textContent = data.suppressed;
@@ -630,31 +841,95 @@
       tbody.innerHTML = "";
       (data.recipients || []).forEach(function (r) {
         var tr = document.createElement("tr");
-        tr.innerHTML = '<td>' + r.email + '</td><td>' + (r.name || "—") + '</td><td>' + (r.company || "—") + '</td><td><span class="badge badge-sent">' + r.status + '</span></td>';
+        tr.innerHTML = '<td>' + esc(r.email) + '</td><td>' + (esc(r.name) || "—") + '</td><td>' + (esc(r.company) || "—") + '</td><td><span class="badge badge-sent">' + esc(r.status) + '</span></td>';
         tbody.appendChild(tr);
       });
-      document.getElementById("navPreviewBtn").disabled = false;
-      document.getElementById("btnStartDispatch").disabled = data.sendable === 0;
       switchView("preview");
     }
 
+    function isUnfinished(d) { return !!d && (d.status === "active" || d.status === "paused"); }
+
+    // Sending is only possible from a current preview, once, and one campaign at a time.
+    function renderPreviewState() {
+      var p = state.preview, reason = "";
+      if (p) {
+        if (p.started) reason = "This campaign has been started. Open Dispatch to follow it.";
+        else if (p.snapshot !== JSON.stringify(composePayload())) reason = "You've changed the email or recipients since this preview. Go back and click Validate & Preview again.";
+        else if (!p.sendable) reason = "None of these contacts can be emailed right now.";
+        else if (isUnfinished(state.dispatch)) reason = "Another campaign hasn't finished. Let it finish, or stop it in Dispatch, before starting this one.";
+      }
+      el("previewEmpty").hidden = !!p;
+      el("previewContent").hidden = !p;
+      el("previewNotice").hidden = !reason;
+      el("previewNotice").textContent = reason;
+      el("btnStartDispatch").disabled = !p || !!reason;
+    }
+
     async function startDispatch() {
-      var res = await fetch("/api/campaigns/" + state.campaignId + "/start", { method: "POST" });
-      var data = await res.json();
-      if (!res.ok) { showToast(data.detail || "Cannot start dispatch"); return; }
-      document.getElementById("navDispatchBtn").disabled = false;
-      document.getElementById("dispatchCampaignTitle").textContent = document.getElementById("campaignName").value;
+      renderPreviewState();
+      if (el("btnStartDispatch").disabled) return;
+      if (!state.staff || !state.staff.hasAppPassword) {
+        showToast("Connect your Gmail before sending.");
+        openModal("passwordHelpModal");
+        return;
+      }
+      var p = state.preview;
+      p.started = true;  // set before the request, so a double click can't start it twice
+      el("btnStartDispatch").disabled = true;
+      if (!(await campaignAction(p.id, "start"))) { p.started = false; renderPreviewState(); return; }
+      state.dispatch = { campaign_id: p.id, status: "active" };
+      renderPreviewState();
       switchView("dispatch");
-      if (state.pollTimer) clearInterval(state.pollTimer);
-      state.pollTimer = setInterval(pollStatus, 1500);
-      pollStatus();
+      await pollStatus();
+    }
+
+    async function campaignAction(id, action) {
+      try {
+        var res = await fetch("/api/campaigns/" + id + "/" + action, { method: "POST" });
+        if (res.ok) return true;
+        showToast((await readJson(res)).detail || "That didn't work. Please try again.");
+      } catch (e) { showToast("Couldn't reach the server. Please try again."); }
+      return false;
+    }
+
+    // Picks an unfinished campaign back up after a page refresh.
+    async function loadCurrentCampaign() {
+      var data = await readJson(await fetch("/api/campaigns/current"));
+      if (!data.campaign_id || state.dispatch) return;
+      state.dispatch = { campaign_id: data.campaign_id, status: "active" };
+      await pollStatus();
     }
 
     async function pollStatus() {
-      if (!state.campaignId) return;
-      var res = await fetch("/api/campaigns/" + state.campaignId + "/status");
-      var d = await res.json();
-      document.getElementById("dispatchStatusBadge").textContent = d.status;
+      clearTimeout(pollTimer);
+      if (!state.dispatch) return;
+      var id = state.dispatch.campaign_id;
+      try {
+        var res = await fetch("/api/campaigns/" + id + "/status");
+        if (res.ok && state.dispatch.campaign_id === id) renderDispatch(await res.json());
+      } catch (e) { /* keep the last known state and try again */ }
+      clearTimeout(pollTimer);
+      if (state.dispatch.status === "active") pollTimer = setTimeout(pollStatus, 1500);
+    }
+
+    function renderDispatch(d) {
+      state.dispatch = d;
+      var sending = d.status === "active" && !d.interrupted;
+      var resumable = d.status === "paused" || d.interrupted;
+      var labels = { draft: "Draft", active: "Sending", paused: "Paused", completed: "Completed", stopped: "Stopped" };
+      el("dispatchEmpty").hidden = true;
+      el("dispatchContent").hidden = false;
+      el("dispatchCampaignTitle").textContent = d.name;
+      el("dispatchStatusBadge").textContent = d.interrupted ? "Interrupted" : labels[d.status] || d.status;
+      el("btnPause").textContent = resumable ? "Resume" : "Pause";
+      el("btnPause").disabled = !(sending || resumable);
+      el("btnStop").disabled = !isUnfinished(d);
+      var notice = d.interrupted ? "Sending was interrupted because the server restarted. Click Resume to carry on."
+        : d.status === "paused" && d.remainingQuota === 0 ? "You've reached today's sending limit. Resume once your quota is back."
+        : "";
+      el("dispatchNotice").hidden = !notice;
+      el("dispatchNotice").textContent = notice;
+
       document.getElementById("dispatchSentCount").textContent = d.sent_count;
       document.getElementById("dispatchFailedCount").textContent = d.failed_count;
       document.getElementById("quotaNumber").textContent = d.remainingQuota;
@@ -667,27 +942,62 @@
       tbody.innerHTML = "";
       (d.feed || []).forEach(function (f) {
         var tr = document.createElement("tr");
-        tr.innerHTML = '<td>' + f.email + '</td><td><span class="badge badge-sent">' + f.status + '</span></td><td>' + f.message + '</td>';
+        tr.innerHTML = '<td>' + esc(f.email) + '</td><td><span class="badge badge-sent">' + esc(f.status) + '</span></td><td>' + esc(f.message) + '</td>';
         tbody.appendChild(tr);
       });
-      if (d.status === "completed" || d.status === "stopped") clearInterval(state.pollTimer);
+      renderPreviewState();
     }
 
-    async function pauseCampaign() { await fetch("/api/campaigns/" + state.campaignId + "/pause", { method: "POST" }); showToast("Paused"); }
-    async function stopCampaign() { await fetch("/api/campaigns/" + state.campaignId + "/stop", { method: "POST" }); showToast("Stopped"); }
+    async function togglePause() {
+      var action = el("btnPause").textContent === "Resume" ? "start" : "pause";
+      el("btnPause").disabled = true;
+      if (await campaignAction(state.dispatch.campaign_id, action)) showToast(action === "start" ? "Sending resumed" : "Paused");
+      await pollStatus();
+    }
 
-    function openProfileModal() { document.getElementById("profileModal").classList.add("active"); }
-    function closeProfileModal() { document.getElementById("profileModal").classList.remove("active"); }
+    async function stopCampaign() {
+      if (!confirm("Stop this campaign for good? Anyone who hasn't been emailed yet won't be.")) return;
+      el("btnStop").disabled = true;
+      if (await campaignAction(state.dispatch.campaign_id, "stop")) showToast("Stopped");
+      await pollStatus();
+    }
+
+    function closeModals() {
+      document.querySelectorAll(".modal-backdrop.active").forEach(function (m) { closeModal(m.id); });
+    }
+    function openModal(id) {
+      closeModals();
+      el(id).classList.add("active");
+      var focus = el(id).querySelector("input, .btn-primary");
+      if (focus) focus.focus();
+    }
+    function closeModal(id) {
+      el(id).classList.remove("active");
+      if (id === "welcomeModal") localStorage.setItem("clearDispatchGuideSeen", "1");
+    }
+
+    function openProfileModal() { openModal("profileModal"); }
+    function closeProfileModal() { closeModal("profileModal"); }
     async function saveProfile() {
-      await fetch("/api/profile", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          display_name: document.getElementById("profDisplayName").value,
-          app_password: document.getElementById("profAppPassword").value,
-          reply_to: document.getElementById("profReplyTo").value
-        })
-      });
+      var password = el("profAppPassword").value.replace(/\s/g, "");
+      if (password && password.length !== 16) {
+        showToast("An App Password has 16 characters. This one has " + password.length + ".");
+        return;
+      }
+      var ok = false;
+      try {
+        ok = (await fetch("/api/profile", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            display_name: document.getElementById("profDisplayName").value,
+            app_password: password,
+            reply_to: document.getElementById("profReplyTo").value
+          })
+        })).ok;
+      } catch (e) { /* reported below */ }
+      if (!ok) { showToast("Couldn't save your settings. Please try again."); return; }
+      el("profAppPassword").value = "";
       closeProfileModal();
       showToast("SMTP settings saved");
       loadContext();
@@ -734,3 +1044,4 @@
   </script>
 </body>
 </html>
+{% endraw %}

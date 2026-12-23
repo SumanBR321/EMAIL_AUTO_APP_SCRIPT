@@ -1,6 +1,7 @@
 """SQLAlchemy database models & session setup (SQLite or PostgreSQL/Supabase)."""
 from datetime import datetime, timezone
 from sqlalchemy import Boolean, Column, DateTime, ForeignKey, Integer, String, Text, create_engine
+from sqlalchemy.engine import make_url
 from sqlalchemy.orm import declarative_base, sessionmaker
 
 from app.config import get_settings
@@ -12,6 +13,9 @@ elif "sslmode" not in settings.DATABASE_URL:
     connect_args = {"sslmode": "require"}
 else:
     connect_args = {}
+if make_url(settings.DATABASE_URL).get_dialect().driver == "psycopg":
+    # Supabase's transaction pooler (port 6543) does not support prepared statements.
+    connect_args["prepare_threshold"] = None
 engine = create_engine(settings.DATABASE_URL, connect_args=connect_args, pool_pre_ping=True)
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 Base = declarative_base()

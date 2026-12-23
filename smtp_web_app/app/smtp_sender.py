@@ -22,13 +22,13 @@ def build_email_html(body_html: str, agency_name: str, postal_address: str, unsu
     safe_agency = html.escape(agency_name)
     safe_addr = html.escape(postal_address)
     footer = f"""
-    <div style="margin-top:32px;padding-top:20px;border-top:1px solid #E4E4E4;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;font-size:12px;line-height:1.6;color:#878687;">
+    <div style="margin-top:32px;padding-top:20px;border-top:1px solid #E4E4E4;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;font-size:12px;line-height:1.6;color:#6B6A6B;">
       <p style="margin:0 0 12px 0;">
         You received this notice regarding your vendor partnership with <strong style="color:#181818;">{safe_agency}</strong>.<br>
         {safe_addr}
       </p>
       <a href="{unsub_url}"
-         style="display:inline-block;padding:9px 18px;background-color:#E2653B;color:#FFFFFF;text-decoration:none;border-radius:9999px;font-size:12px;font-weight:600;">
+         style="display:inline-block;padding:9px 18px;background-color:#B8441D;color:#FFFFFF;text-decoration:none;border-radius:9999px;font-size:12px;font-weight:600;">
         Unsubscribe
       </a>
     </div>
