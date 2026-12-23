@@ -14,6 +14,8 @@
       --color-primary: #B8441D;
       --color-primary-hover: #A83C18;
       --color-primary-soft: #F0C0B8;
+      --color-download: #1F7A4D;
+      --color-download-hover: #18633E;
       --color-primary-tint: rgba(226, 101, 59, 0.12);
       --color-bg-canvas: #F8F8F7;
       --color-bg-surface: #FFFFFF;
@@ -164,6 +166,17 @@
     .btn-primary:hover:not(:disabled) { background: var(--color-primary-hover); }
     .btn-secondary { background: #FFFFFF; border-color: var(--color-border); color: var(--color-text-primary); }
     .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+    .btn-download { background: var(--color-download); color: #FFFFFF; }
+    .btn-download:hover { background: var(--color-download-hover); }
+
+    /* A button sinks slightly while held. pressEffect() in the script springs it back. */
+    :is(.btn, .tool-btn, .token-pill, .icon-btn, .link-btn, .user-profile-badge):active:not(:disabled) {
+      transform: scale(0.97); box-shadow: inset 0 0 0 100px rgba(24, 24, 24, 0.2);
+    }
+    @media (prefers-reduced-motion: reduce) {
+      :is(.btn, .tool-btn, .token-pill, .icon-btn, .link-btn, .user-profile-badge):active:not(:disabled) { transform: none; }
+      .modal-backdrop, .modal-backdrop.active { transition: none; }
+    }
 
     .dropzone {
       border: 2px dashed var(--color-border); border-radius: var(--radius-inner);
@@ -200,9 +213,10 @@
 
     .modal-backdrop {
       position: fixed; inset: 0; background: rgba(24, 24, 24, 0.45); backdrop-filter: blur(4px);
-      display: none; align-items: center; justify-content: center; z-index: 1000; padding: 20px;
+      display: flex; align-items: center; justify-content: center; z-index: 1000; padding: 20px;
+      visibility: hidden; opacity: 0; transition: opacity 0.16s ease-in, visibility 0s 0.16s;
     }
-    .modal-backdrop.active { display: flex; }
+    .modal-backdrop.active { visibility: visible; opacity: 1; transition: opacity 0.12s ease-out; }
     .modal-card { background: #FFFFFF; border-radius: var(--radius-card-lg); width: 100%; max-width: 500px; max-height: 100%; overflow-y: auto; scrollbar-width: thin; padding: 28px; box-shadow: var(--shadow-floating); }
     .modal-card h3 { font-size: 18px; margin-bottom: 6px; }
     .modal-lead { font-size: 13px; color: var(--color-text-muted); margin-bottom: 16px; }
@@ -512,7 +526,7 @@
           <h2 class="page-title">Admin</h2>
           <p class="page-subtitle">Decide who can send, and see everything that has been sent.</p>
         </div>
-        <a class="btn btn-secondary" href="/api/admin/export/all.xlsx" download>Download Everything (Excel)</a>
+        <a class="btn btn-download" href="/api/admin/export/all.xlsx" download><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"></path><path d="M7 10l5 5 5-5"></path><path d="M4 20h16"></path></svg>Download Everything (Excel)</a>
       </div>
       <div class="sub-tabs">
         <button class="sub-tab active" data-admin="access">Access</button>
@@ -561,7 +575,7 @@
           <input type="file" id="adminListInput" accept=".csv,.xlsx" hidden onchange="handleAdminList(event)">
           <button class="btn btn-primary" id="btnLift" onclick="openModal('liftModal')">Lift Suppression</button>
           <button class="btn btn-secondary" onclick="loadAdminTable()">Refresh</button>
-          <a class="btn btn-secondary" id="adminCsvLink" download>Download CSV</a>
+          <a class="btn btn-download" id="adminCsvLink" download><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"></path><path d="M7 10l5 5 5-5"></path><path d="M4 20h16"></path></svg>Download CSV</a>
         </div>
         <p class="card-hint" id="adminListStatus" aria-live="polite" hidden></p>
         <div class="table-container"><table class="data-table"><thead id="adminHead"></thead><tbody id="adminBody"></tbody></table></div>
@@ -714,6 +728,16 @@
     function esc(v) {
       return String(v == null ? "" : v).replace(/[&<>"']/g, function (c) { return "&#" + c.charCodeAt(0) + ";"; });
     }
+    // A brief dark blink as a clicked button comes back up, so even a quick tap is noticeable.
+    function pressEffect(e) {
+      var button = e.target.closest(".btn, .tool-btn, .token-pill, .icon-btn, .link-btn, .user-profile-badge");
+      if (!button) return;
+      var still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+      button.animate([
+        { transform: still ? "none" : "scale(0.97)", boxShadow: "inset 0 0 0 100px rgba(24, 24, 24, 0.2)" },
+        { transform: "none", boxShadow: "inset 0 0 0 100px rgba(24, 24, 24, 0)" }
+      ], { duration: 200, easing: "ease-out" });
+    }
     function plural(n, word) { return n + " " + word + (n === 1 ? "" : "s"); }
     // Every request goes through here, so an ended session always leads back to the sign-in page.
     async function api(url, options) {
@@ -733,6 +757,10 @@
     window.addEventListener("DOMContentLoaded", function () {
       document.querySelectorAll(".nav-pill-btn").forEach(function (btn) {
         btn.addEventListener("click", function () { switchView(btn.getAttribute("data-view")); });
+      });
+      document.addEventListener("click", pressEffect);
+      document.querySelectorAll(".btn-download").forEach(function (link) {
+        link.addEventListener("click", function () { showToast("Preparing your download..."); });
       });
       document.addEventListener("keydown", function (e) { if (e.key === "Escape") closeModals(); });
       document.querySelectorAll(".sub-tab").forEach(function (b) {
