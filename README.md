@@ -11,12 +11,12 @@ Built according to [DESIGN.md](DESIGN.md) and styled with [THEME.md](THEME.md).
 | Feature | Approach 1: Google Apps Script (`control_api/` + `mailer_app/`) | Approach 2: FastAPI + Supabase + Gmail SMTP (`smtp_web_app/`) |
 | :--- | :--- | :--- |
 | **Hosting & Cost** | **$0** (hosted on Google Apps Script + Google Sheets) | Requires Python hosting (e.g., Render, Railway, VPS) + Supabase/SQLite |
-| **Daily Limit per `@gmail.com`** | **100 emails/day** (GAS `MailApp` platform cap) | **500 emails/day** (native Gmail SMTP limit) |
+| **Daily Limit per `@gmail.com`** | **100 emails/day** (GAS `MailApp` platform cap) | **500 emails/day** per account, with automatic rollover across several accounts |
 | **Database & Speed** | Google Sheets (8 tabs) | **PostgreSQL (Supabase)** or SQLite (indexed SQL, zero sheet lag) |
-| **Staff Authentication** | Automatic Google OAuth (`Session.getActiveUser()`) | Staff allowlist + encrypted 16-char Gmail App Password |
+| **Staff Authentication** | Automatic Google OAuth (`Session.getActiveUser()`) | Email and password sign-in, admin-controlled access, encrypted Gmail App Passwords |
 | **Attachments** | Not supported in v1 | **Supported** (PDF, DOCX, images up to 10 MB via UI) |
 | **Email Formatting** | Plain text / template | **Rich HTML editor** + styled **Unsubscribe** button |
-| **Contact Management** | Paste or CSV upload per campaign | **Saved Contacts Directory** + checkbox selection + 1-click bulk mail |
+| **Contact Management** | Paste or CSV upload per campaign | **Excel/CSV upload** (an email column is enough) + searchable Saved Contacts |
 | **Dispatch Execution** | Sequential client loop (keep tab open) | **Background server worker** (continues if tab closes) |
 
 ---
@@ -30,15 +30,18 @@ Email Automation web app/
 ├── tests/                # Approach 1: Node.js backend logic test suite
 ├── smtp_web_app/         # Approach 2: FastAPI + Supabase/SQLite + Gmail SMTP Web App
 │   ├── app/
-│   │   ├── config.py     # Pydantic settings (.env)
-│   │   ├── database.py   # SQLAlchemy models (7 tables, SSL auto-enforced)
-│   │   ├── security.py   # Fernet App Password encryption & HMAC-SHA256 tokens
-│   │   ├── smtp_sender.py# Gmail SMTP SSL (465) + HTML/Unsubscribe/Attachments
-│   │   └── main.py       # FastAPI routes, background worker, 2-step unsubscribe
-│   ├── templates/
-│   │   ├── index.html    # THEME.md SPA (Compose, Saved Contacts, Dispatch, Admin)
-│   │   └── unsubscribe.html
-│   └── tests/            # Pytest suite
+│   │   ├── main.py       # Contacts, campaigns, background worker, unsubscribe
+│   │   ├── auth.py       # Sign-in, sessions, set-password links
+│   │   ├── senders.py    # Sending accounts, 24h limits, rollover
+│   │   ├── admin.py      # Access control, records, Excel/CSV downloads
+│   │   ├── setup_link.py # Prints a set-password link from the terminal
+│   │   ├── smtp_sender.py# Email building and the Gmail SMTP connection
+│   │   ├── database.py   # SQLAlchemy models (8 tables) and in-place upgrades
+│   │   ├── security.py   # Encryption and signed tokens
+│   │   ├── common.py     # Shared helpers
+│   │   └── config.py     # Settings (.env)
+│   ├── templates/        # index.html, login.html, unsubscribe.html
+│   └── tests/            # Pytest suite (never touches a real database or Gmail)
 ├── DESIGN.md             # System architecture & compliance specification
 ├── THEME.md              # Curvy minimalist SaaS design system
 └── README.md             # This guide
@@ -117,10 +120,20 @@ flowchart TD
 ```
 
 ### Key Features
-* **500/day Rolling 24h Quota**: Tracks sends per staff email in `send_log` over a rolling 24-hour window.
-* **Saved Contacts Directory**: Every imported CSV/contact is stored in `contacts` for 1-click reuse, with search, `eligible_only` filtering, and checkboxes to select specific recipients.
-* **Attachments & HTML Editor**: Upload PDF/DOCX/images once per campaign (`/api/attachments/upload`) and compose formatted HTML with an automatically appended **Unsubscribe** pill button + `List-Unsubscribe` headers.
-* **Encrypted Credentials**: Staff Gmail App Passwords are encrypted at rest using Fernet (`ENCRYPTION_KEY`).
+* **Several Gmail accounts per person**: each sends up to 500 emails in a rolling 24 hours. When one reaches its limit, or Gmail rejects it, the next takes over. If none are left the campaign pauses and can be resumed.
+* **Lists from Excel or CSV**: a single email column is enough. Lists are saved online as soon as they are uploaded and can be found again by file name in **Saved Contacts**.
+* **No double sending**: nobody is emailed twice in a campaign, or again within `WINDOW_DAYS`, even if two people upload the same list.
+* **Admin page**: give and remove access, allow sending addresses, add lists, and see every campaign, email, contact, unsubscribe and action. Any table downloads as CSV, or everything as one Excel workbook.
+* **Encrypted credentials**: Gmail App Passwords are encrypted at rest (`ENCRYPTION_KEY`) and are never included in downloads.
+
+### Who can do what
+| | Staff | Administrator |
+| :--- | :---: | :---: |
+| Upload lists, write and send campaigns | Yes | Yes |
+| Connect their own Gmail address | Yes | Yes |
+| Connect extra Gmail addresses | After an administrator allows them | Yes |
+| See other people's campaigns, the records and downloads | No | Yes |
+| Give or remove access | No | Yes |
 
 ## 2.2 Setup & Usage Guide (Approach 2)
 
@@ -134,6 +147,9 @@ BASE_URL=http://localhost:8000
 
 SECRET_KEY=replace-with-random-32-char-secret
 ENCRYPTION_KEY=replace-with-random-32-char-key
+
+# First administrator, created on startup if there is none
+ADMIN_EMAIL=you@example.com
 
 # Local SQLite:
 # DATABASE_URL=sqlite:///./smtp_web_app.db
@@ -152,16 +168,22 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 .\.venv\Scripts\uvicorn.exe app.main:app --reload --port 8000
 ```
-On startup, `init_db()` automatically creates all 7 tables (`staff`, `contacts`, `suppression`, `campaigns`, `campaign_recipients`, `send_log`, `activity_log`).
+On startup the app creates any missing tables and upgrades older databases in place. On a public address it refuses to start with the example keys.
 
-### Step 3: Send Emails
-1. Open **http://localhost:8000**.
-2. Click **SMTP Settings** (top right) and save your **16-character Gmail App Password** (generated in Google Account → Security → 2-Step Verification → App passwords).
-3. Compose your HTML email, attach any documents, and paste/upload contacts (or pick them from **Saved Contacts**).
-4. Click **Validate & Preview** → **Start Background Dispatch**.
+### Step 3: Sign In
+Print a link for choosing the administrator's password. Use the same command if an administrator is ever locked out:
+```powershell
+.\.venv\Scripts\python.exe -m app.setup_link you@example.com
+```
+Then add everyone else under **Admin > Access**. Each person gets their own link to choose a password.
+
+### Step 4: Send Emails
+1. Open **Sending Accounts** and connect each Gmail address with its 16-character App Password. The page explains how to get one.
+2. Write the email and upload an Excel or CSV list.
+3. Click **Validate & Preview**, then **Start Background Dispatch**.
 
 ### Verification (Approach 2)
 ```powershell
 cd smtp_web_app
-.\.venv\Scripts\python.exe -m pytest tests/test_smtp_web_app.py -v
+.\.venv\Scripts\python.exe -m pytest tests -v
 ```

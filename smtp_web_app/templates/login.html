@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{{ "Sign In" if view == "login" else "Choose a Password" }} - {{ appName }}</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --color-primary: #B8441D; --color-primary-hover: #A83C18; --color-bg: #F8F8F7; --color-surface: #FFFFFF;
+      --color-border: #E4E4E4; --color-text: #181818; --color-muted: #6B6A6B;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: var(--color-bg); color: var(--color-text); min-height: 100vh; padding: 24px;
+      font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      display: flex; align-items: center; justify-content: center;
+    }
+    .card {
+      width: 100%; max-width: 420px; background: var(--color-surface); border: 1px solid var(--color-border);
+      border-radius: 24px; padding: 36px 32px; box-shadow: 0 4px 24px rgba(24, 24, 24, 0.035);
+    }
+    .brand { display: flex; align-items: center; gap: 12px; font-size: 16px; font-weight: 600; letter-spacing: -0.02em; margin-bottom: 28px; }
+    .brand-icon {
+      width: 40px; height: 40px; border-radius: 14px; background: #181818; color: var(--color-primary);
+      display: flex; align-items: center; justify-content: center;
+    }
+    h1 { font-size: 22px; font-weight: 600; letter-spacing: -0.02em; margin-bottom: 6px; }
+    p { font-size: 14px; line-height: 1.6; color: var(--color-muted); }
+    form { margin-top: 24px; }
+    label { display: block; font-size: 13px; font-weight: 500; margin-bottom: 6px; }
+    input {
+      width: 100%; padding: 12px 14px; margin-bottom: 16px; font: inherit; font-size: 14px; color: var(--color-text);
+      background: #FAFAFA; border: 1px solid var(--color-border); border-radius: 14px; outline: none;
+    }
+    input:focus { background: #FFFFFF; border-color: var(--color-primary); box-shadow: 0 0 0 3px rgba(226, 101, 59, 0.14); }
+    .btn {
+      width: 100%; padding: 13px 24px; border: none; border-radius: 9999px; background: var(--color-primary); color: #FFFFFF;
+      font: inherit; font-size: 14px; font-weight: 600; cursor: pointer;
+    }
+    .btn:hover { background: var(--color-primary-hover); }
+    .btn:disabled { opacity: 0.6; cursor: default; }
+    .error { background: rgba(226, 101, 59, 0.12); color: var(--color-text); border-radius: 14px; padding: 12px 14px; margin-bottom: 16px; }
+    .hint { font-size: 13px; margin-top: 18px; text-align: center; }
+    a { color: var(--color-primary); font-weight: 500; }
+    [hidden] { display: none; }
+  </style>
+</head>
+<body>
+  <main class="card">
+    <div class="brand"><span class="brand-icon">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 2L11 13"></path><path d="M22 2L15 22l-4-9-9-4 20-7z"></path></svg>
+    </span>{{ appName }}</div>
+    {% if view == "expired" %}
+      <h1>This link no longer works</h1>
+      <p>It has expired or was already used. Ask your administrator for a new one, or <a href="/login">sign in</a> if you've already chosen a password.</p>
+    {% else %}
+      {% if view == "login" %}
+        <h1>Sign in</h1>
+        <p>Use the email address your administrator added.</p>
+      {% else %}
+        <h1>Choose a password</h1>
+        <p>For <strong>{{ email }}</strong>. Use at least {{ minLength }} characters. This is only for {{ appName }}, so don't reuse your Gmail password.</p>
+      {% endif %}
+      <form id="form" data-view="{{ view }}" data-token="{{ token }}">
+        <p class="error" id="error" role="alert" hidden></p>
+        {% if view == "login" %}
+          <label for="email">Email</label>
+          <input id="email" type="email" autocomplete="username" required autofocus>
+          <label for="password">Password</label>
+          <input id="password" type="password" autocomplete="current-password" required>
+          <button class="btn" type="submit">Sign In</button>
+        {% else %}
+          <input type="email" autocomplete="username" value="{{ email }}" hidden>
+          <label for="password">New password</label>
+          <input id="password" type="password" autocomplete="new-password" minlength="{{ minLength }}" required autofocus>
+          <label for="confirm">Type it again</label>
+          <input id="confirm" type="password" autocomplete="new-password" required>
+          <button class="btn" type="submit">Save and Sign In</button>
+        {% endif %}
+      </form>
+      {% if view == "login" %}<p class="hint">New here, or forgot your password? Ask your administrator for a link.</p>{% endif %}
+    {% endif %}
+  </main>
+  <script>
+    var form = document.getElementById("form");
+    if (form) form.addEventListener("submit", async function (e) {
+      e.preventDefault();
+      var error = document.getElementById("error"), button = form.querySelector("button");
+      var password = document.getElementById("password").value, login = form.dataset.view === "login";
+      function fail(message) { error.textContent = message; error.hidden = false; button.disabled = false; }
+      if (!login && password !== document.getElementById("confirm").value) return fail("The two passwords don't match.");
+      error.hidden = true;
+      button.disabled = true;
+      try {
+        var res = await fetch(login ? "/api/login" : "/api/set-password", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(login ? { email: document.getElementById("email").value, password: password } : { token: form.dataset.token, password: password })
+        });
+        if (res.ok) { location.replace("/"); return; }
+        fail((await res.json()).detail || "That didn't work. Please try again.");
+      } catch (err) { fail("Couldn't reach the server. Please try again."); }
+    });
+  </script>
+</body>
+</html>

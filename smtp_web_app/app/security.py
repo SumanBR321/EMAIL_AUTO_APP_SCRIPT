@@ -28,6 +28,30 @@ def decrypt_secret(cipher_text: str) -> str:
     return _get_fernet().decrypt(cipher_text.encode("utf-8")).decode("utf-8")
 
 
+def _purpose_signature(purpose: str, payload_b64: str) -> str:
+    # Each purpose gets its own key, so one kind of token can never be used as another.
+    key = hmac.new(get_settings().SECRET_KEY.encode("utf-8"), purpose.encode("utf-8"), hashlib.sha256).digest()
+    return hmac.new(key, payload_b64.encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+def sign_token(purpose: str, payload: dict, ttl_seconds: int) -> str:
+    data = json.dumps({**payload, "exp": int(time.time()) + ttl_seconds}).encode("utf-8")
+    payload_b64 = base64.urlsafe_b64encode(data).decode("utf-8")
+    return f"{payload_b64}.{_purpose_signature(purpose, payload_b64)}"
+
+
+def read_token(purpose: str, token: str):
+    """Return the payload of a valid, unexpired token for this purpose, otherwise None."""
+    try:
+        payload_b64, signature = token.split(".", 1)
+        if not hmac.compare_digest(signature.encode("utf-8"), _purpose_signature(purpose, payload_b64).encode("utf-8")):
+            return None
+        payload = json.loads(base64.urlsafe_b64decode(payload_b64))
+        return payload if payload["exp"] > time.time() else None
+    except Exception:
+        return None
+
+
 def generate_unsub_token(email: str, ttl_days: int = 365) -> str:
     """Generate an HMAC-SHA256 signed unsubscribe token."""
     payload = {

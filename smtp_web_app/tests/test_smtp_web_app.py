@@ -1,187 +1,172 @@
-"""Tests for smtp_web_app (500/day quota, saved contacts, attachments, HTML unsubscribe, encryption)."""
-import os
-import sys
-import time
-from pathlib import Path
+"""Contacts, campaigns, sending and unsubscribe."""
+import io
+from datetime import timedelta
 
-os.environ["DATABASE_URL"] = "sqlite:///./test_smtp_web_app.db"
-Path("test_smtp_web_app.db").unlink(missing_ok=True)  # start clean on every run
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from openpyxl import Workbook
 
-import pytest
-from fastapi.testclient import TestClient
 from app import main
-from app.main import app
 from app.security import decrypt_secret, encrypt_secret, generate_unsub_token, verify_unsub_token
-from app.smtp_sender import build_email_html
+from app.smtp_sender import GmailUnreachable, SenderLimitReached, SenderRejected, build_email_html, build_message, render_merge_fields
+from conftest import ADMIN, connect, make_campaign, wait_for
 
 
 def test_encryption_and_unsub_tokens():
     enc = encrypt_secret("abcd efgh ijkl mnop")
     assert enc != "abcd efgh ijkl mnop"
     assert decrypt_secret(enc) == "abcd efgh ijkl mnop"
-
-    tok = generate_unsub_token("Vendor@Example.com")
-    res = verify_unsub_token(tok)
-    assert res["valid"] is True
-    assert res["email"] == "vendor@example.com"
+    res = verify_unsub_token(generate_unsub_token("Vendor@Example.com"))
+    assert res["valid"] is True and res["email"] == "vendor@example.com"
 
 
-def test_html_builder_contains_unsub_button():
-    html_out = build_email_html("<p>Hello</p>", "Suman Tech", "100 Main St", "https://example.com/unsub?token=abc")
-    assert "Unsubscribe" in html_out
-    assert "https://example.com/unsub?token=abc" in html_out
-    assert "#B8441D" in html_out
+def test_message_content():
+    page = build_email_html("<p>Hello</p>", "Suman Tech", "100 Main St", "https://example.com/unsub?token=abc")
+    assert "https://example.com/unsub?token=abc" in page and "#B8441D" in page
+    subject = render_merge_fields("{{company}}\nnews", "", "AT&T", as_html=False)
+    msg = build_message("me@gmail.com", "Me", "you@to.com", subject, page, "https://example.com/u")
+    assert msg["Subject"] == "AT&T news"  # not "AT&amp;T", and no line break
+    assert "Hello" in msg.get_body(("plain",)).get_content()
+    assert render_merge_fields("Hello {{name}}, <b>{{company}}</b>", "", "") == "Hello there, <b>your company</b>"
+    assert render_merge_fields("{{name}}", "<script>", "") == "&lt;script&gt;"
 
 
-def test_compose_page_keeps_merge_fields():
-    with TestClient(app) as client:
-        page = client.get("/").text
+def test_compose_page_keeps_merge_fields(boss):
+    page = boss.get("/").text
     assert page.startswith("<!DOCTYPE html>")
-    assert "Hello {{name}}," in page
-    assert "Partnership update with {{company}}" in page
     for token in ("{{name}}", "{{company}}"):
-        assert f"insertSubjectToken('{token}')" in page
-        assert f"insertBodyToken('{token}')" in page
+        assert f"insertSubjectToken('{token}')" in page and f"insertBodyToken('{token}')" in page
 
 
-def test_api_flow_contacts_preview_and_unsubscribe():
-    with TestClient(app) as client:
-        ctx = client.get("/api/context").json()
-        assert ctx["dailyLimit"] == 500
-        assert ctx["remainingQuota"] == 500
+def test_bulk_save_search_and_eligible_filter(boss, db):
+    saved = boss.post("/api/contacts/upsert", json=[
+        {"email": "Search_One@bulk.com", "name": "Zed", "tags": "May list"},
+        {"email": "search_one@bulk.com", "company": "100% Foods"},  # same person twice in one file
+        {"email": "searchXone@bulk.com", "name": "Other"},
+        {"email": "not-an-email"},
+    ]).json()
+    assert (saved["added"], saved["updated"], saved["invalid"]) == (2, 0, 1)
+    boss.post("/api/contacts/upsert", json=[{"email": "search_one@bulk.com", "tags": "June list"}])
 
-        # Save contacts
-        r1 = client.post("/api/contacts/upsert", json=[
-            {"email": "a@vendor.com", "name": "Alice", "company": "Acme"},
-            {"email": "b@vendor.com", "name": "Bob", "company": "Beta"},
-        ])
-        assert r1.status_code == 200
-        assert r1.json()["added"] == 2
+    def search(term, eligible=False):
+        res = boss.get("/api/contacts", params={"search": term, "eligible_only": eligible}).json()
+        return {c["email"] for c in res["contacts"]}
 
-        # List saved contacts
-        r2 = client.get("/api/contacts?eligible_only=true")
-        assert len(r2.json()["contacts"]) == 2
-
-        # Preview campaign
-        r3 = client.post("/api/campaigns/preview", json={
-            "name": "Test Camp",
-            "subject": "Hi {{name}}",
-            "body_html": "<p>Hello <b>{{company}}</b></p>",
-            "contacts": [{"email": "a@vendor.com", "name": "Alice", "company": "Acme"}],
-        })
-        assert r3.status_code == 200
-        assert r3.json()["sendable"] == 1
-
-        # Two-step unsubscribe suppresses contact
-        tok = generate_unsub_token("a@vendor.com")
-        g = client.get(f"/unsubscribe?token={tok}")
-        assert g.status_code == 200
-        assert "Confirm Unsubscribe" in g.text
-
-        p = client.post("/unsubscribe", data={"token": tok})
-        assert p.status_code == 200
-        assert "Unsubscribed" in p.text
-
-        r4 = client.get("/api/contacts?eligible_only=true")
-        emails = [c["email"] for c in r4.json()["contacts"]]
-        assert "a@vendor.com" not in emails
-        assert "b@vendor.com" in emails
+    assert search("SEARCH_ONE") == {"search_one@bulk.com"}  # "_" is a letter here, not a wildcard
+    assert search("100%") == search("zed") == search("may list") == search("june list") == {"search_one@bulk.com"}
+    contact = db.get(main.Contact, "search_one@bulk.com")
+    assert contact.added_by == ADMIN
+    contact.last_sent_at, contact.last_status = main.utcnow(), "sent"
+    db.commit()
+    assert search("@bulk.com", eligible=True) == {"searchxone@bulk.com"}
+    contact.last_sent_at = main.utcnow() - timedelta(days=main.settings.WINDOW_DAYS + 1)
+    db.commit()
+    assert len(search("@bulk.com", eligible=True)) == 2
 
 
-def test_bulk_save_search_and_eligible_filter():
-    with TestClient(app) as client:
-        saved = client.post("/api/contacts/upsert", json=[
-            {"email": "Search_One@bulk.com", "name": "Zed"},
-            {"email": "search_one@bulk.com", "company": "100% Foods"},  # same person twice in one file
-            {"email": "searchXone@bulk.com", "name": "Other"},
-            {"email": "not-an-email"},
-        ]).json()
-        assert (saved["added"], saved["updated"], saved["invalid"]) == (2, 0, 1)
-
-        def search(term, eligible=False):
-            res = client.get("/api/contacts", params={"search": term, "eligible_only": eligible}).json()
-            return {c["email"] for c in res["contacts"]}
-
-        assert search("SEARCH_ONE") == {"search_one@bulk.com"}  # "_" is a letter here, not a wildcard
-        assert search("100%") == {"search_one@bulk.com"}
-        assert search("zed") == {"search_one@bulk.com"}
-
-        db = main.SessionLocal()
-        contact = db.get(main.Contact, "search_one@bulk.com")
-        contact.last_sent_at, contact.last_status = main.utcnow(), "sent"
-        db.commit()
-        assert search("@bulk.com", eligible=True) == {"searchxone@bulk.com"}
-        contact.last_sent_at = main.utcnow() - main.timedelta(days=main.settings.WINDOW_DAYS + 1)
-        db.commit()
-        db.close()
-        assert len(search("@bulk.com", eligible=True)) == 2
+def test_excel_list_with_only_an_email_column(boss):
+    book = Workbook()
+    book.active.append(["nothing here"])
+    sheet = book.create_sheet("People")
+    for value in ("Email", "a@to.com", None, "b@to.com"):
+        sheet.append([value])
+    data = io.BytesIO()
+    book.save(data)
+    res = boss.post("/api/sheets/read", files={"file": ("list.xlsx", data.getvalue())})
+    assert [r[0] for r in res.json()["rows"] if r and r[0]] == ["Email", "a@to.com", "b@to.com"]
+    assert boss.post("/api/sheets/read", files={"file": ("list.xlsx", b"not excel")}).status_code == 400
 
 
-@pytest.fixture
-def sending(monkeypatch):
-    """A client whose emails are recorded instead of sent."""
-    sent = []
-
-    def fake_send(**kwargs):
-        time.sleep(0.05)
-        sent.append(kwargs["recipient_email"])
-
-    monkeypatch.setattr(main, "send_via_gmail_smtp", fake_send)
-    monkeypatch.setattr(main.settings, "SEND_DELAY_SECONDS", 0.05)
-    with TestClient(app) as client:
-        client.post("/api/profile", json={"app_password": "a" * 16})
-        yield client, sent
+def test_unsubscribe_page_and_gmail_one_click(anonymous, boss):
+    boss.post("/api/contacts/upsert", json=[{"email": "a@vendor.com"}, {"email": "b@vendor.com"}, {"email": "c@vendor.com"}])
+    token = generate_unsub_token("a@vendor.com")
+    assert "Confirm Unsubscribe" in anonymous.get("/unsubscribe", params={"token": token}).text
+    assert "Unsubscribed" in anonymous.post("/unsubscribe", data={"token": token}).text
+    one_click = anonymous.post("/unsubscribe", params={"token": generate_unsub_token("b@vendor.com")}, data={"List-Unsubscribe": "One-Click"})
+    assert "Unsubscribed" in one_click.text
+    eligible = boss.get("/api/contacts", params={"eligible_only": True}).json()["contacts"]
+    assert [c["email"] for c in eligible] == ["c@vendor.com"]
 
 
-def make_campaign(client, prefix, count):
-    contacts = [{"email": f"{prefix}{i}@send.com"} for i in range(count)]
-    body = {"subject": "Hi", "body_html": "<p>Hi</p>", "contacts": contacts}
-    return client.post("/api/campaigns/preview", json=body).json()["campaign_id"]
-
-
-def wait_for(client, campaign_id, status):
-    for _ in range(100):
-        if client.get(f"/api/campaigns/{campaign_id}/status").json()["status"] == status:
-            return
-        time.sleep(0.05)
-    raise AssertionError(f"campaign never became {status}")
-
-
-def test_repeated_start_and_quick_resume_never_send_twice(sending):
-    client, sent = sending
-    first, second = make_campaign(client, "a", 6), make_campaign(client, "b", 1)
+def test_repeated_start_and_quick_resume_never_send_twice(boss, gmail):
+    connect(boss, ADMIN)
+    first, second = make_campaign(boss, "a", 6), make_campaign(boss, "b", 1)
     url = f"/api/campaigns/{first}"
-    assert client.post(f"{url}/pause").status_code == 409  # not sending yet
-    assert client.post(f"{url}/start").status_code == 200
-    assert client.post(f"{url}/start").status_code == 409
-    assert client.post(f"/api/campaigns/{second}/start").status_code == 409  # one at a time
-    assert client.get("/api/campaigns/current").json()["campaign_id"] == first
+    assert boss.post(f"{url}/pause").status_code == 409  # not sending yet
+    assert boss.post(f"{url}/start").status_code == 200
+    assert boss.post(f"{url}/start").status_code == 409
+    assert boss.post(f"/api/campaigns/{second}/start").status_code == 409  # one at a time
+    assert boss.get("/api/campaigns/current").json()["campaign_id"] == first
     for _ in range(3):
-        assert client.post(f"{url}/pause").status_code == 200
-        assert client.post(f"{url}/start").status_code == 200
-    wait_for(client, first, "completed")
-    main._workers[first].join(5)
-    assert sorted(sent) == [f"a{i}@send.com" for i in range(6)]
-    assert client.post(f"{url}/start").status_code == 409
-    assert client.post(f"{url}/stop").status_code == 409
-    assert client.get("/api/campaigns/current").json()["campaign_id"] is None
+        assert boss.post(f"{url}/pause").status_code == 200
+        assert boss.post(f"{url}/start").status_code == 200
+    wait_for(boss, first, "completed")
+    assert sorted(to for _, to, _ in gmail.sent) == [f"a{i}@to.com" for i in range(6)]
+    assert boss.post(f"{url}/start").status_code == 409
+    assert boss.post(f"{url}/stop").status_code == 409
 
 
-def test_campaign_left_active_by_a_restart_can_be_resumed(sending):
-    client, sent = sending
-    campaign_id = make_campaign(client, "r", 2)
-    db = main.SessionLocal()
+def test_campaign_left_active_by_a_restart_can_be_resumed(boss, db, gmail):
+    connect(boss, ADMIN)
+    campaign_id = make_campaign(boss, "r", 2)
     db.get(main.Campaign, campaign_id).status = "active"
     db.commit()
-    db.close()
-    assert client.get(f"/api/campaigns/{campaign_id}/status").json()["interrupted"] is True
-    assert client.post(f"/api/campaigns/{campaign_id}/start").status_code == 200
-    wait_for(client, campaign_id, "completed")
-    assert sorted(sent) == ["r0@send.com", "r1@send.com"]
+    assert boss.get(f"/api/campaigns/{campaign_id}/status").json()["interrupted"] is True
+    assert boss.post(f"/api/campaigns/{campaign_id}/start").status_code == 200
+    wait_for(boss, campaign_id, "completed")
+    assert len(gmail.sent) == 2
 
 
-def test_empty_campaign_cannot_be_started(sending):
-    client, _ = sending
-    campaign_id = make_campaign(client, "none", 0)
-    assert client.post(f"/api/campaigns/{campaign_id}/start").status_code == 400
+def test_empty_campaign_cannot_be_started(boss):
+    connect(boss, ADMIN)
+    assert boss.post(f"/api/campaigns/{make_campaign(boss, 'none', 0)}/start").status_code == 400
+
+
+def test_sending_moves_to_the_next_account_at_the_limit(boss, gmail, monkeypatch):
+    monkeypatch.setattr(main.settings, "DAILY_LIMIT", 3)
+    accounts = [ADMIN, "two@gmail.com", "three@gmail.com"]
+    connect(boss, *accounts)
+    assert boss.get("/api/context").json()["dailyCapacity"] == 9
+    campaign_id = make_campaign(boss, "x", 11)
+    boss.post(f"/api/campaigns/{campaign_id}/start")
+    result = wait_for(boss, campaign_id, "paused")
+    assert [sender for sender, _, _ in gmail.sent] == [a for a in accounts for _ in range(3)]
+    assert result["sent_count"] == 9 and result["failed_count"] == 0 and "limit" in result["note"]
+
+    connect(boss, "four@gmail.com")  # more room, so the rest goes out
+    boss.post(f"/api/campaigns/{campaign_id}/start")
+    wait_for(boss, campaign_id, "completed")
+    assert len({to for _, to, _ in gmail.sent}) == len(gmail.sent) == 11
+
+
+def test_a_bad_account_is_skipped_without_failing_recipients(boss, gmail):
+    connect(boss, ADMIN, "two@gmail.com", "three@gmail.com")
+    gmail.behaviour = {ADMIN: SenderRejected("535 bad password"), "two@gmail.com": SenderLimitReached("5.4.5 quota", hours=24)}
+    campaign_id = make_campaign(boss, "y", 3)
+    boss.post(f"/api/campaigns/{campaign_id}/start")
+    result = wait_for(boss, campaign_id, "completed")
+    assert (result["sent_count"], result["failed_count"]) == (3, 0)
+    assert {sender for sender, _, _ in gmail.sent} == {"three@gmail.com"}
+    assert [s["status"] for s in result["senders"]] == ["rejected", "limit", "ready"]
+
+
+def test_a_lost_connection_pauses_and_keeps_the_queue(boss, gmail):
+    connect(boss, ADMIN)
+    campaign_id = make_campaign(boss, "z", 3)
+    gmail.behaviour = {ADMIN: GmailUnreachable("timed out")}
+    boss.post(f"/api/campaigns/{campaign_id}/start")
+    result = wait_for(boss, campaign_id, "paused")
+    assert "couldn't reach Gmail" in result["note"] and result["failed_count"] == 0
+    gmail.behaviour = {}
+    boss.post(f"/api/campaigns/{campaign_id}/start")
+    assert wait_for(boss, campaign_id, "completed")["sent_count"] == 3
+
+
+def test_two_people_with_the_same_list_never_email_someone_twice(boss, add_staff, gmail):
+    staff = add_staff("ann@company.com")
+    connect(boss, ADMIN)
+    connect(staff, "ann@company.com")
+    mine, theirs = make_campaign(boss, "same", 3), make_campaign(staff, "same", 3)
+    boss.post(f"/api/campaigns/{mine}/start")
+    wait_for(boss, mine, "completed")
+    staff.post(f"/api/campaigns/{theirs}/start")
+    assert wait_for(staff, theirs, "completed")["sent_count"] == 0
+    assert len(gmail.sent) == 3

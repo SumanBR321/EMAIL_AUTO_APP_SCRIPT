@@ -1,28 +1,32 @@
-"""FastAPI backend for ClearDispatch (SMTP + Database Edition, 500/day)."""
+"""FastAPI backend for ClearDispatch: contacts, campaigns, background sending and unsubscribe."""
+import io
 import json
 import os
-import re
 import threading
 import time
 import uuid
-from datetime import datetime, timedelta, timezone
+import zipfile
+from datetime import timedelta, timezone
 from pathlib import Path
 from typing import List, Optional
 
-from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Request, UploadFile
-from fastapi.responses import HTMLResponse, JSONResponse
-from fastapi.templating import Jinja2Templates
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import HTMLResponse
+from openpyxl import load_workbook
 from pydantic import BaseModel
-from sqlalchemy import func, or_
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
-from app.config import get_settings
+from app import admin, auth, senders
+from app.auth import require_admin, require_staff, templates
+from app.common import clean_email, log_activity, role_of
+from app.config import check_secrets, get_settings
 from app.database import (
-    ActivityLog,
     Campaign,
     CampaignRecipient,
     Contact,
     SendLog,
+    SenderAccount,
     SessionLocal,
     Staff,
     Suppression,
@@ -30,88 +34,79 @@ from app.database import (
     init_db,
     utcnow,
 )
-from app.security import decrypt_secret, encrypt_secret, generate_unsub_token, verify_unsub_token
-from app.smtp_sender import build_email_html, render_merge_fields, send_via_gmail_smtp
+from app.security import decrypt_secret, generate_unsub_token, verify_unsub_token
+from app.senders import daily_capacity, my_senders, next_sender, remaining_quota, why_nothing_can_send
+from app.smtp_sender import (
+    GmailSession,
+    GmailUnreachable,
+    SenderLimitReached,
+    SenderRejected,
+    build_email_html,
+    build_message,
+    render_merge_fields,
+)
 
 settings = get_settings()
-app = FastAPI(title=settings.APP_NAME)
-templates = Jinja2Templates(directory=str(Path(__file__).resolve().parent.parent / "templates"))
-MAX_CONTACTS_LISTED = 1000
-EMAIL_REGEX = re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
+app = FastAPI(title=settings.APP_NAME, docs_url=None, redoc_url=None, openapi_url=None)
+for module in (auth, senders, admin):
+    app.include_router(module.router)
+
+MAX_CONTACTS_LISTED = 5000
+MAX_SHEET_ROWS = 50_000
+MAX_SHEET_MB = 10
+MAX_TOTAL_ATTACHMENTS_MB = 18  # Gmail allows 25 MB after encoding, which adds about a third
+
+
+@app.middleware("http")
+async def security_headers(request: Request, call_next):
+    response = await call_next(request)
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Referrer-Policy"] = "same-origin"
+    if request.url.path.startswith("/api/") or request.url.path == "/":
+        response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 @app.on_event("startup")
 def on_startup():
+    check_secrets(settings)
     init_db()
     os.makedirs(settings.UPLOAD_DIR, exist_ok=True)
-    # Seed default local admin if staff table is empty
-    db = SessionLocal()
-    try:
-        if not db.query(Staff).filter(Staff.email == "sumanbr16@gmail.com").first():
-            db.add(
-                Staff(
-                    email="sumanbr16@gmail.com",
-                    display_name="System Administrator",
-                    is_active=True,
-                    is_admin=True,
-                )
-            )
+    email = clean_email(settings.ADMIN_EMAIL)
+    with SessionLocal() as db:
+        if email and not db.query(Staff).filter(Staff.is_admin.is_(True)).first():
+            db.merge(Staff(email=email, display_name=email.split("@")[0], is_active=True, is_admin=True))
+            if not db.get(SenderAccount, email):
+                db.add(SenderAccount(email=email, staff_email=email, is_approved=True))
             db.commit()
-    finally:
-        db.close()
 
 
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
-def log_activity(
-    db: Session,
-    actor_email: str,
-    actor_role: str,
-    category: str,
-    action: str,
-    target_id: str = "",
-    details: dict = None,
-    status: str = "success",
-):
-    db.add(
-        ActivityLog(
-            actor_email=actor_email,
-            actor_role=actor_role,
-            action_category=category,
-            action=action,
-            target_entity_id=target_id,
-            details_json=json.dumps(details or {}),
-            status=status,
-        )
-    )
-    db.commit()
+def merge_tags(current: str, new: str) -> str:
+    tags = [t for t in (current or "").split(", ") if t]
+    if new in tags or len(", ".join(tags + [new])) > 255:
+        return current or ""
+    return ", ".join(tags + [new])
 
 
-def get_remaining_quota(db: Session, staff_email: str) -> int:
-    cutoff = utcnow() - timedelta(hours=24)
-    sent_24h = (
-        db.query(func.count(SendLog.log_id))
-        .filter(
-            SendLog.staff_email == staff_email.lower(),
-            SendLog.status.in_(["sent", "pending"]),
-            SendLog.created_at >= cutoff,
-        )
-        .scalar()
-        or 0
-    )
-    return max(0, settings.DAILY_LIMIT - int(sent_24h))
+def in_cooldown(contact: Contact) -> bool:
+    if not contact.last_sent_at or contact.last_status not in ("sent", "pending"):
+        return False
+    return contact.last_sent_at.replace(tzinfo=timezone.utc) > utcnow() - timedelta(days=settings.WINDOW_DAYS)
 
 
-def save_contacts(db: Session, items: List["ContactInput"]):
+def save_contacts(db: Session, items: List["ContactInput"], added_by: str):
     """Add or update contacts using batched lookups. Returns (contacts by email, added, updated, invalid).
 
     The caller commits. One lookup per contact is far too slow against a remote database.
     """
     cleaned, invalid = {}, 0
     for item in items:
-        email = item.email.strip().lower()
-        if len(email) > 255 or not EMAIL_REGEX.match(email):
+        email = clean_email(item.email)
+        if not email:
             invalid += 1
             continue
         fields = cleaned.setdefault(email, {})
@@ -130,35 +125,22 @@ def save_contacts(db: Session, items: List["ContactInput"]):
     for email, fields in cleaned.items():
         contact = by_email.get(email)
         if contact is None:
-            contact = by_email[email] = Contact(email=email)
+            contact = by_email[email] = Contact(email=email, added_by=added_by)
             db.add(contact)
         for key, value in fields.items():
+            if key == "tags":
+                value = merge_tags(contact.tags, value)
             if getattr(contact, key) != value:
                 setattr(contact, key, value)
     return by_email, len(cleaned) - updated, updated, invalid
-
-
-def require_staff(x_staff_email: Optional[str] = Header(default=None), db: Session = Depends(get_db)) -> Staff:
-    email = (x_staff_email or "sumanbr16@gmail.com").strip().lower()
-    staff = db.query(Staff).filter(Staff.email == email).first()
-    if not staff or not staff.is_active:
-        raise HTTPException(status_code=403, detail="Your account is not on the active staff allowlist.")
-    return staff
-
-
-def require_admin(staff: Staff = Depends(require_staff)) -> Staff:
-    if not staff.is_admin:
-        raise HTTPException(status_code=403, detail="Administrator privileges required.")
-    return staff
 
 
 # ---------------------------------------------------------------------------
 # Request Schemas
 # ---------------------------------------------------------------------------
 class ProfileUpdate(BaseModel):
-    display_name: Optional[str] = None
-    app_password: Optional[str] = None
-    reply_to: Optional[str] = None
+    display_name: str
+    reply_to: str = ""
 
 
 class ContactInput(BaseModel):
@@ -169,12 +151,11 @@ class ContactInput(BaseModel):
 
 
 class PreviewRequest(BaseModel):
-    campaign_id: Optional[str] = None
     name: str = "Vendor Outreach"
     subject: str
     body_html: str
     contacts: List[ContactInput]
-    attachment_paths: List[str] = []
+    attachments: List[str] = []  # ids returned by the upload
 
 
 class UnsuppressRequest(BaseModel):
@@ -183,22 +164,19 @@ class UnsuppressRequest(BaseModel):
 
 
 # ---------------------------------------------------------------------------
-# UI & Health
+# Signed-in person
 # ---------------------------------------------------------------------------
-@app.get("/", response_class=HTMLResponse)
-def index(request: Request):
-    return templates.TemplateResponse(request, "index.html")
-
-
 @app.get("/api/context")
 def get_context(staff: Staff = Depends(require_staff), db: Session = Depends(get_db)):
+    accounts = my_senders(db, staff.email)
     return {
         "callerEmail": staff.email,
         "displayName": staff.display_name or staff.email,
         "isAdmin": staff.is_admin,
-        "hasAppPassword": bool(staff.smtp_app_password_enc),
         "replyTo": staff.reply_to,
-        "remainingQuota": get_remaining_quota(db, staff.email),
+        "senders": accounts,
+        "remainingQuota": remaining_quota(accounts),
+        "dailyCapacity": daily_capacity(accounts),
         "dailyLimit": settings.DAILY_LIMIT,
         "windowDays": settings.WINDOW_DAYS,
         "agencyName": settings.AGENCY_NAME,
@@ -208,16 +186,14 @@ def get_context(staff: Staff = Depends(require_staff), db: Session = Depends(get
 
 @app.post("/api/profile")
 def update_profile(payload: ProfileUpdate, staff: Staff = Depends(require_staff), db: Session = Depends(get_db)):
-    if payload.display_name is not None:
-        staff.display_name = payload.display_name.strip()
-    if payload.reply_to is not None:
-        staff.reply_to = payload.reply_to.strip().lower()
-    if payload.app_password is not None and payload.app_password.strip():
-        cleaned_pw = payload.app_password.replace(" ", "").strip()
-        staff.smtp_app_password_enc = encrypt_secret(cleaned_pw)
+    reply_to = clean_email(payload.reply_to)
+    if payload.reply_to.strip() and not reply_to:
+        raise HTTPException(status_code=400, detail="Enter a valid reply-to address, or leave it empty.")
+    staff.display_name = payload.display_name.strip()[:255]
+    staff.reply_to = reply_to
     db.commit()
-    log_activity(db, staff.email, "admin" if staff.is_admin else "staff", "session", "profile_updated", staff.email)
-    return {"ok": True, "hasAppPassword": bool(staff.smtp_app_password_enc)}
+    log_activity(db, staff.email, role_of(staff), "session", "profile_updated", staff.email)
+    return {"ok": True}
 
 
 # ---------------------------------------------------------------------------
@@ -252,12 +228,7 @@ def list_contacts(
 
     result = []
     for c in rows:
-        in_cooldown = bool(
-            c.last_sent_at
-            and c.last_sent_at.replace(tzinfo=timezone.utc) > cutoff
-            and c.last_status in ("sent", "pending")
-        )
-        eligible = (not c.is_suppressed) and (not in_cooldown)
+        eligible = not c.is_suppressed and not in_cooldown(c)
         result.append(
             {
                 "email": c.email,
@@ -265,7 +236,7 @@ def list_contacts(
                 "company": c.company,
                 "tags": c.tags,
                 "is_suppressed": c.is_suppressed,
-                "in_cooldown": in_cooldown,
+                "in_cooldown": in_cooldown(c),
                 "eligible": eligible,
                 "last_sent_at": c.last_sent_at.isoformat() if c.last_sent_at else None,
             }
@@ -275,31 +246,60 @@ def list_contacts(
 
 @app.post("/api/contacts/upsert")
 def upsert_contacts(contacts: List[ContactInput], staff: Staff = Depends(require_staff), db: Session = Depends(get_db)):
-    _, added, updated, invalid = save_contacts(db, contacts)
+    _, added, updated, invalid = save_contacts(db, contacts, staff.email)
     db.commit()
-    log_activity(db, staff.email, "admin" if staff.is_admin else "staff", "contacts", "contacts_saved", details={"added": added, "updated": updated})
+    log_activity(db, staff.email, role_of(staff), "contacts", "contacts_saved", details={"added": added, "updated": updated})
     return {"ok": True, "added": added, "updated": updated, "invalid": invalid}
 
 
 # ---------------------------------------------------------------------------
-# Attachments Upload
+# Uploads
 # ---------------------------------------------------------------------------
+@app.post("/api/sheets/read")
+def read_sheet(file: UploadFile = File(...), staff: Staff = Depends(require_staff)):
+    """Rows of the first Excel sheet that contains email addresses. The browser picks out the columns."""
+    data = file.file.read(MAX_SHEET_MB * 1024 * 1024 + 1)
+    if len(data) > MAX_SHEET_MB * 1024 * 1024:
+        raise HTTPException(status_code=400, detail=f"This file is larger than {MAX_SHEET_MB} MB.")
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            if sum(entry.file_size for entry in archive.infolist()) > 300 * 1024 * 1024:
+                raise ValueError("unpacked file is too large")
+        book = load_workbook(io.BytesIO(data), read_only=True, data_only=True)
+        for sheet in book.worksheets:
+            rows = [
+                ["" if cell is None else str(cell)[:255] for cell in row[:50]]
+                for row in sheet.iter_rows(max_row=MAX_SHEET_ROWS + 1, values_only=True)
+            ]
+            if any("@" in cell for row in rows for cell in row):
+                break
+    except Exception:
+        raise HTTPException(status_code=400, detail="This file couldn't be read. Save it as .xlsx or .csv and try again.")
+    if len(rows) > MAX_SHEET_ROWS:
+        raise HTTPException(status_code=400, detail=f"This sheet has more than {MAX_SHEET_ROWS:,} rows. Split it into smaller files.")
+    return {"rows": rows}
+
+
+def stored_attachment(file_id: str) -> Optional[Path]:
+    """The uploaded file with this id. Never resolves to anything outside the uploads folder."""
+    name = Path(file_id.replace("\\", "/")).name  # campaigns from earlier versions stored full paths
+    path = Path(settings.UPLOAD_DIR) / name
+    return path if "__" in name and path.is_file() else None
+
+
 @app.post("/api/attachments/upload")
-async def upload_attachments(
-    files: List[UploadFile] = File(...),
-    staff: Staff = Depends(require_staff),
-):
+def upload_attachments(files: List[UploadFile] = File(...), staff: Staff = Depends(require_staff)):
     os.makedirs(settings.UPLOAD_DIR, exist_ok=True)
     max_bytes = settings.MAX_ATTACHMENT_MB * 1024 * 1024
     saved = []
     for f in files:
-        data = await f.read()
+        data = f.file.read(max_bytes + 1)
+        name = Path((f.filename or "attachment").replace("\\", "/")).name[-120:]
         if len(data) > max_bytes:
-            raise HTTPException(status_code=400, detail=f"'{f.filename}' exceeds {settings.MAX_ATTACHMENT_MB} MB limit.")
-        safe_name = Path(f.filename or "attachment").name
-        dest = Path(settings.UPLOAD_DIR) / f"{uuid.uuid4().hex[:10]}__{safe_name}"
-        dest.write_bytes(data)
-        saved.append({"filename": safe_name, "path": str(dest), "size": len(data)})
+            raise HTTPException(status_code=400, detail=f"'{name}' is larger than {settings.MAX_ATTACHMENT_MB} MB.")
+        file_id = f"{uuid.uuid4().hex}__{name}"
+        (Path(settings.UPLOAD_DIR) / file_id).write_bytes(data)
+        saved.append({"filename": name, "id": file_id, "size": len(data)})
     return {"ok": True, "files": saved}
 
 
@@ -308,15 +308,19 @@ async def upload_attachments(
 # ---------------------------------------------------------------------------
 @app.post("/api/campaigns/preview")
 def preview_campaign(req: PreviewRequest, staff: Staff = Depends(require_staff), db: Session = Depends(get_db)):
-    campaign_id = req.campaign_id or f"camp_{uuid.uuid4().hex[:8]}"
-    cutoff = utcnow() - timedelta(days=settings.WINDOW_DAYS)
+    attachments = [stored_attachment(file_id) for file_id in req.attachments if "/" not in file_id and "\\" not in file_id]
+    if len(attachments) != len(req.attachments) or None in attachments:
+        raise HTTPException(status_code=400, detail="An attachment is missing. Remove it and attach it again.")
+    if sum(path.stat().st_size for path in attachments) > MAX_TOTAL_ATTACHMENTS_MB * 1024 * 1024:
+        raise HTTPException(status_code=400, detail=f"The attachments add up to more than {MAX_TOTAL_ATTACHMENTS_MB} MB, which Gmail won't send.")
+    campaign_id = f"camp_{uuid.uuid4().hex[:12]}"
 
     total = len(req.contacts)
     valid = invalid = duplicate = suppressed = recently_contacted = sendable = 0
     seen = set()
     recipients_preview = []
     # Everyone previewed is also saved to the directory.
-    saved, _, _, _ = save_contacts(db, req.contacts)
+    saved, _, _, _ = save_contacts(db, req.contacts, staff.email)
 
     for item in req.contacts:
         email = item.email.strip().lower()
@@ -334,12 +338,13 @@ def preview_campaign(req: PreviewRequest, staff: Staff = Depends(require_staff),
         valid += 1
 
         contact = saved[email]
+        name, company = name or contact.name or "", company or contact.company or ""
         if contact.is_suppressed:
             suppressed += 1
             recipients_preview.append({"email": email, "name": name, "company": company, "status": "suppressed"})
             continue
 
-        if contact.last_sent_at and contact.last_sent_at.replace(tzinfo=timezone.utc) > cutoff and contact.last_status in ("sent", "pending"):
+        if in_cooldown(contact):
             recently_contacted += 1
             recipients_preview.append({"email": email, "name": name, "company": company, "status": "recent"})
             continue
@@ -353,12 +358,12 @@ def preview_campaign(req: PreviewRequest, staff: Staff = Depends(require_staff),
         name=req.name.strip() or "Vendor Outreach",
         subject=req.subject.strip(),
         body_html=req.body_html,
-        attachment_paths_json=json.dumps(req.attachment_paths),
+        attachment_paths_json=json.dumps([path.name for path in attachments]),
         total_count=sendable,
         status="draft",
     )
-    db.merge(campaign)
-    db.query(CampaignRecipient).filter(CampaignRecipient.campaign_id == campaign_id).delete()
+    db.add(campaign)
+    db.flush()
     for r in recipients_preview:
         if r["status"] == "sendable":
             db.add(
@@ -372,7 +377,7 @@ def preview_campaign(req: PreviewRequest, staff: Staff = Depends(require_staff),
             )
     db.commit()
 
-    log_activity(db, staff.email, "admin" if staff.is_admin else "staff", "campaign", "contacts_previewed", campaign_id, {"total": total, "sendable": sendable})
+    log_activity(db, staff.email, role_of(staff), "campaign", "contacts_previewed", campaign_id, {"total": total, "sendable": sendable})
     return {
         "campaign_id": campaign_id,
         "total": total,
@@ -382,6 +387,9 @@ def preview_campaign(req: PreviewRequest, staff: Staff = Depends(require_staff),
         "suppressed": suppressed,
         "recently_contacted": recently_contacted,
         "sendable": sendable,
+        "without_name": sum(r["status"] == "sendable" and not r["name"] for r in recipients_preview),
+        "without_company": sum(r["status"] == "sendable" and not r["company"] for r in recipients_preview),
+        "remainingQuota": remaining_quota(my_senders(db, staff.email)),
         "recipients": recipients_preview[:100],
     }
 
@@ -407,33 +415,45 @@ def _change_status(db: Session, campaign_id: str, allowed: tuple, new_status: st
     changed = (
         db.query(Campaign)
         .filter(Campaign.campaign_id == campaign_id, Campaign.status.in_(allowed))
-        .update({"status": new_status}, synchronize_session=False)
+        .update({"status": new_status, "status_note": ""}, synchronize_session=False)
     )
     db.commit()
     if not changed:
         raise HTTPException(status_code=409, detail=error)
 
 
+def _finish(db: Session, campaign: Campaign, status: str, action: str, note: str = ""):
+    """End this run, unless the person has paused or stopped the campaign in the meantime."""
+    campaign_id, staff_email = campaign.campaign_id, campaign.staff_email
+    changed = (
+        db.query(Campaign)
+        .filter(Campaign.campaign_id == campaign_id, Campaign.status == "active")
+        .update({"status": status, "status_note": note}, synchronize_session=False)
+    )
+    db.commit()
+    if changed:
+        log_activity(db, staff_email, "staff", "campaign", action, campaign_id, {"note": note} if note else None, "blocked" if note else "success")
+
+
 def _dispatch_worker(campaign_id: str, staff_email: str):
-    """Background thread sending queued recipients via Gmail SMTP."""
+    """Send queued recipients one by one, moving to the next Gmail account when one reaches its limit."""
     db = SessionLocal()
+    sessions = {}  # sender email -> GmailSession
     try:
-        staff = db.query(Staff).filter(Staff.email == staff_email).first()
-        campaign = db.query(Campaign).filter(Campaign.campaign_id == campaign_id).first()
-        if not staff or not campaign or not staff.smtp_app_password_enc:
+        staff = db.get(Staff, staff_email)
+        campaign = db.get(Campaign, campaign_id)
+        if not staff or not campaign:
             return
-        app_password = decrypt_secret(staff.smtp_app_password_enc)
-        attachments = json.loads(campaign.attachment_paths_json or "[]")
+        attachments = [stored_attachment(p) for p in json.loads(campaign.attachment_paths_json or "[]")]
+        if None in attachments:
+            return _finish(db, campaign, "paused", "attachment_missing", "An attachment is no longer on the server. Stop this campaign and create it again.")
 
         while True:
-            db.refresh(campaign)
-            if campaign.status in ("paused", "stopped", "completed"):
+            db.expire_all()  # see changes made by other requests
+            if campaign.status != "active":
                 break
-
-            if get_remaining_quota(db, staff.email) <= 0:
-                campaign.status = "paused"
-                db.commit()
-                log_activity(db, staff.email, "staff", "campaign", "quota_exhausted", campaign_id, status="blocked")
+            if not staff.is_active:
+                _finish(db, campaign, "paused", "access_removed", "This person no longer has access.")
                 break
 
             rec = (
@@ -443,95 +463,123 @@ def _dispatch_worker(campaign_id: str, staff_email: str):
                 .first()
             )
             if not rec:
-                campaign.status = "completed"
-                db.commit()
-                log_activity(db, staff.email, "staff", "campaign", "campaign_completed", campaign_id)
+                _finish(db, campaign, "completed", "campaign_completed")
                 break
 
-            # Double-check suppression before sending
-            contact = db.query(Contact).filter(Contact.email == rec.recipient_email).first()
-            if contact and contact.is_suppressed:
-                rec.status = "skipped"
-                rec.error_message = "Suppressed"
+            # Things may have changed since the preview: an unsubscribe, or a colleague emailing the same person.
+            contact = db.get(Contact, rec.recipient_email)
+            skip = "Unsubscribed" if contact and contact.is_suppressed else "Emailed recently" if contact and in_cooldown(contact) else ""
+            if skip:
+                rec.status, rec.error_message = "skipped", skip
                 db.commit()
                 continue
 
-            log_id = f"log_{uuid.uuid4().hex[:12]}"
-            rec.status = "pending"
-            db.add(
-                SendLog(
-                    log_id=log_id,
-                    campaign_id=campaign_id,
-                    staff_email=staff.email,
-                    recipient_email=rec.recipient_email,
-                    subject=campaign.subject,
-                    status="pending",
-                )
+            accounts = my_senders(db, staff_email)
+            sender_email = next_sender(accounts)
+            if not sender_email:
+                _finish(db, campaign, "paused", "no_account_available", why_nothing_can_send(accounts))
+                break
+            sender = db.get(SenderAccount, sender_email)
+
+            unsub_url = f"{settings.BASE_URL.rstrip('/')}/unsubscribe?token={generate_unsub_token(rec.recipient_email)}"
+            body = render_merge_fields(campaign.body_html, rec.recipient_name, rec.company_name)
+            message = build_message(
+                sender_email=sender_email,
+                sender_name=f"{staff.display_name} - {settings.AGENCY_NAME}" if staff.display_name else settings.AGENCY_NAME,
+                recipient_email=rec.recipient_email,
+                subject=render_merge_fields(campaign.subject, rec.recipient_name, rec.company_name, as_html=False),
+                html_body=build_email_html(body, settings.AGENCY_NAME, settings.AGENCY_POSTAL_ADDRESS, unsub_url),
+                unsub_url=unsub_url,
+                attachments=attachments,
+                reply_to=staff.reply_to,
             )
+            send_log = SendLog(
+                log_id=f"log_{uuid.uuid4().hex[:16]}",
+                campaign_id=campaign_id,
+                staff_email=staff_email,
+                sender_email=sender_email,
+                recipient_email=rec.recipient_email,
+                subject=campaign.subject,
+                status="pending",
+            )
+            rec.status = "pending"
+            db.add(send_log)
+            password_enc = sender.app_password_enc
             db.commit()
 
-            unsub_token = generate_unsub_token(rec.recipient_email)
-            unsub_url = f"{settings.BASE_URL.rstrip('/')}/unsubscribe?token={unsub_token}"
-            subj = render_merge_fields(campaign.subject, rec.recipient_name, rec.company_name)
-            body_inner = render_merge_fields(campaign.body_html, rec.recipient_name, rec.company_name)
-            full_html = build_email_html(body_inner, settings.AGENCY_NAME, settings.AGENCY_POSTAL_ADDRESS, unsub_url)
-
-            send_log = db.query(SendLog).filter(SendLog.log_id == log_id).first()
             try:
-                send_via_gmail_smtp(
-                    sender_email=staff.email,
-                    sender_name=f"{staff.display_name} - {settings.AGENCY_NAME}" if staff.display_name else settings.AGENCY_NAME,
-                    app_password=app_password,
-                    recipient_email=rec.recipient_email,
-                    subject=subj,
-                    html_body=full_html,
-                    unsub_url=unsub_url,
-                    attachment_paths=attachments,
-                    reply_to=staff.reply_to,
-                )
-                rec.status = "sent"
-                send_log.status = "sent"
-                send_log.completed_at = utcnow()
+                session = sessions.get(sender_email)
+                if not session or session.password_enc != password_enc:
+                    session = sessions[sender_email] = GmailSession(sender_email, decrypt_secret(password_enc))
+                    session.password_enc = password_enc
+                session.send(message)
+            except (SenderRejected, SenderLimitReached, GmailUnreachable) as exc:
+                # Nothing went out, so this recipient goes back in the queue.
+                rec.status = "queued"
+                db.delete(send_log)
+                if isinstance(exc, SenderRejected):
+                    sender.problem = "Gmail rejected the App Password"
+                elif isinstance(exc, SenderLimitReached):
+                    sender.blocked_until = utcnow() + timedelta(hours=exc.hours)
+                db.commit()
+                if isinstance(exc, GmailUnreachable):
+                    _finish(db, campaign, "paused", "gmail_unreachable", "The server couldn't reach Gmail. Click Resume to try again.")
+                    break
+                log_activity(db, staff_email, "staff", "campaign", "sending_account_skipped", sender_email, {"reason": str(exc)[:300]}, "blocked")
+                continue
+            except Exception as exc:
+                rec.status = send_log.status = "failed"
+                rec.error_message = send_log.error_message = str(exc)[:400]
+                campaign.failed_count += 1
+            else:
+                rec.status = send_log.status = "sent"
                 campaign.sent_count += 1
                 if contact:
                     contact.last_sent_at = utcnow()
                     contact.last_status = "sent"
-                    contact.last_staff_email = staff.email
-            except Exception as exc:
-                rec.status = "failed"
-                rec.error_message = str(exc)[:400]
-                send_log.status = "failed"
-                send_log.error_message = str(exc)[:400]
-                send_log.completed_at = utcnow()
-                campaign.failed_count += 1
-
+                    contact.last_staff_email = staff_email
+            send_log.completed_at = utcnow()
             db.commit()
             time.sleep(settings.SEND_DELAY_SECONDS)
     finally:
+        for session in sessions.values():
+            session.close()
         db.close()
 
 
-@app.post("/api/campaigns/{campaign_id}/start")
-def start_campaign(campaign_id: str, staff: Staff = Depends(require_staff), db: Session = Depends(get_db)):
-    if not staff.smtp_app_password_enc:
-        raise HTTPException(status_code=400, detail="Please save your 16-character Gmail App Password in Profile Settings first.")
-    campaign = db.query(Campaign).filter(Campaign.campaign_id == campaign_id).first()
-    if not campaign:
+def own_campaign(campaign_id: str, staff: Staff = Depends(require_staff), db: Session = Depends(get_db)) -> Campaign:
+    """The campaign, if it belongs to the person asking or they are an administrator."""
+    campaign = db.get(Campaign, campaign_id)
+    if not campaign or (campaign.staff_email != staff.email and not staff.is_admin):
         raise HTTPException(status_code=404, detail="Campaign not found.")
+    return campaign
+
+
+@app.post("/api/campaigns/{campaign_id}/start")
+def start_campaign(
+    campaign_id: str,
+    campaign: Campaign = Depends(own_campaign),
+    staff: Staff = Depends(require_staff),
+    db: Session = Depends(get_db),
+):
+    owner = campaign.staff_email
+    accounts = my_senders(db, owner)
+    if not next_sender(accounts):
+        raise HTTPException(status_code=400, detail=why_nothing_can_send(accounts))
     if not campaign.total_count:
         raise HTTPException(status_code=400, detail="This campaign has no one to send to.")
-    staff_email, role = staff.email, "admin" if staff.is_admin else "staff"
+    staff_email, role = staff.email, role_of(staff)
 
     with _workers_lock:
         others = db.query(Campaign.campaign_id).filter(
-            Campaign.staff_email == staff_email, Campaign.status == "active", Campaign.campaign_id != campaign_id
+            Campaign.staff_email == owner, Campaign.status == "active", Campaign.campaign_id != campaign_id
         )
         if any(_is_sending(other_id) for (other_id,) in others):
             raise HTTPException(status_code=409, detail="Another campaign is still sending. Wait for it to finish, or stop it first.")
         # "active" with no worker means the server restarted mid-send, so it may be picked up again.
         allowed = ("draft", "paused") if _is_sending(campaign_id) else ("draft", "paused", "active")
         _change_status(db, campaign_id, allowed, "active", "This campaign is already sending or has finished.")
-        t = threading.Thread(target=_dispatch_after, args=(_workers.get(campaign_id), campaign_id, staff_email), daemon=True)
+        t = threading.Thread(target=_dispatch_after, args=(_workers.get(campaign_id), campaign_id, owner), daemon=True)
         _workers[campaign_id] = t
         t.start()
     log_activity(db, staff_email, role, "campaign", "campaign_started", campaign_id)
@@ -539,14 +587,26 @@ def start_campaign(campaign_id: str, staff: Staff = Depends(require_staff), db: 
 
 
 @app.post("/api/campaigns/{campaign_id}/pause")
-def pause_campaign(campaign_id: str, staff: Staff = Depends(require_staff), db: Session = Depends(get_db)):
+def pause_campaign(
+    campaign_id: str,
+    campaign: Campaign = Depends(own_campaign),
+    staff: Staff = Depends(require_staff),
+    db: Session = Depends(get_db),
+):
     _change_status(db, campaign_id, ("active",), "paused", "Only a campaign that is sending can be paused.")
+    log_activity(db, staff.email, role_of(staff), "campaign", "campaign_paused", campaign_id)
     return {"ok": True, "status": "paused"}
 
 
 @app.post("/api/campaigns/{campaign_id}/stop")
-def stop_campaign(campaign_id: str, staff: Staff = Depends(require_staff), db: Session = Depends(get_db)):
+def stop_campaign(
+    campaign_id: str,
+    campaign: Campaign = Depends(own_campaign),
+    staff: Staff = Depends(require_staff),
+    db: Session = Depends(get_db),
+):
     _change_status(db, campaign_id, ("active", "paused"), "stopped", "This campaign is not sending.")
+    log_activity(db, staff.email, role_of(staff), "campaign", "campaign_stopped", campaign_id)
     return {"ok": True, "status": "stopped"}
 
 
@@ -563,10 +623,8 @@ def current_campaign(staff: Staff = Depends(require_staff), db: Session = Depend
 
 
 @app.get("/api/campaigns/{campaign_id}/status")
-def campaign_status(campaign_id: str, staff: Staff = Depends(require_staff), db: Session = Depends(get_db)):
-    campaign = db.query(Campaign).filter(Campaign.campaign_id == campaign_id).first()
-    if not campaign:
-        raise HTTPException(status_code=404, detail="Campaign not found.")
+def campaign_status(campaign_id: str, campaign: Campaign = Depends(own_campaign), db: Session = Depends(get_db)):
+    accounts = my_senders(db, campaign.staff_email)
     recent = (
         db.query(CampaignRecipient)
         .filter(CampaignRecipient.campaign_id == campaign_id, CampaignRecipient.status != "queued")
@@ -582,7 +640,10 @@ def campaign_status(campaign_id: str, staff: Staff = Depends(require_staff), db:
         "total_count": campaign.total_count,
         "sent_count": campaign.sent_count,
         "failed_count": campaign.failed_count,
-        "remainingQuota": get_remaining_quota(db, staff.email),
+        "note": campaign.status_note,
+        "senders": accounts,
+        "remainingQuota": remaining_quota(accounts),
+        "dailyCapacity": daily_capacity(accounts),
         "feed": [
             {
                 "email": r.recipient_email,
@@ -596,19 +657,8 @@ def campaign_status(campaign_id: str, staff: Staff = Depends(require_staff), db:
 
 
 # ---------------------------------------------------------------------------
-# Admin: Suppression & Activity Log
+# Admin: Suppression
 # ---------------------------------------------------------------------------
-@app.get("/api/admin/suppression")
-def list_suppression(admin: Staff = Depends(require_admin), db: Session = Depends(get_db)):
-    rows = db.query(Suppression).order_by(Suppression.created_at.desc()).limit(500).all()
-    return {
-        "rows": [
-            {"email": r.email, "status": r.status, "reason": r.reason, "source": r.source}
-            for r in rows
-        ]
-    }
-
-
 @app.post("/api/admin/unsuppress")
 def unsuppress(req: UnsuppressRequest, admin: Staff = Depends(require_admin), db: Session = Depends(get_db)):
     if len(req.reason.strip()) < 10:
@@ -629,25 +679,6 @@ def unsuppress(req: UnsuppressRequest, admin: Staff = Depends(require_admin), db
     db.commit()
     log_activity(db, admin.email, "admin", "admin", "suppress_lifted", email, {"reason": req.reason.strip()})
     return {"ok": True}
-
-
-@app.get("/api/admin/activity")
-def list_activity(admin: Staff = Depends(require_admin), db: Session = Depends(get_db)):
-    rows = db.query(ActivityLog).order_by(ActivityLog.timestamp.desc()).limit(100).all()
-    return {
-        "rows": [
-            {
-                "timestamp": r.timestamp.isoformat() if r.timestamp else "",
-                "actor_email": r.actor_email,
-                "actor_role": r.actor_role,
-                "action_category": r.action_category,
-                "action": r.action,
-                "target_entity_id": r.target_entity_id,
-                "status": r.status,
-            }
-            for r in rows
-        ]
-    }
 
 
 # ---------------------------------------------------------------------------
@@ -687,8 +718,9 @@ def unsubscribe_get(request: Request, token: str = "", db: Session = Depends(get
 
 
 @app.post("/unsubscribe", response_class=HTMLResponse)
-def unsubscribe_post(request: Request, token: str = Form(...), db: Session = Depends(get_db)):
-    res = verify_unsub_token(token)
+def unsubscribe_post(request: Request, token: str = "", form_token: str = Form("", alias="token"), db: Session = Depends(get_db)):
+    # The page posts the token as a form field. Gmail's own Unsubscribe button leaves it in the address.
+    res = verify_unsub_token(form_token or token)
     if not res["valid"]:
         return templates.TemplateResponse(
             request,
