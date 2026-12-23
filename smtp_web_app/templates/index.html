@@ -356,11 +356,11 @@
         <div class="card" style="grid-column: span 7;">
           <div class="form-group">
             <label class="form-label">Campaign Title</label>
-            <input type="text" id="campaignName" class="input-text" value="Vendor Outreach">
+            <input type="text" id="campaignName" class="input-text" maxlength="255" value="Vendor Outreach">
           </div>
           <div class="form-group">
             <label class="form-label">Email Subject</label>
-            <input type="text" id="emailSubject" class="input-text" value="Partnership update">
+            <input type="text" id="emailSubject" class="input-text" maxlength="500" value="Partnership update">
             <div class="token-pills-row">
               <button type="button" class="token-pill" onclick="insertSubjectToken('{{name}}')">+ {{name}}</button>
               <button type="button" class="token-pill" onclick="insertSubjectToken('{{company}}')">+ {{company}}</button>
@@ -835,9 +835,10 @@
     async function uploadAttachments(e) {
       var files = e.target.files;
       if (!files.length) return;
-      var fd = new FormData();
-      for (var i = 0; i < files.length; i++) fd.append("files", files[i]);
+      var fd = new FormData(), size = 0;
+      for (var i = 0; i < files.length; i++) { fd.append("files", files[i]); size += files[i].size; }
       e.target.value = "";
+      if (size > 18 * 1024 * 1024) return showToast("Those files add up to more than 18 MB, which Gmail won't send.");
       state.uploading++;
       renderAttachmentChips();
       updateParsedCount();
@@ -939,10 +940,14 @@
 
       var first = rows[0], cols;
       if (!first.some(function (c) { return c.includes("@"); })) {
-        var find = function (re, not) { return first.findIndex(function (h, i) { return re.test(h) && i !== not; }); };
-        var company = find(/company|organi[sz]ation|business|vendor/i);
-        cols = { email: find(/e-?mail/i), company: company, name: find(/name|contact/i, company) };
-        var given = find(/first.?name/i), family = find(/last.?name|surname/i);
+        // Each column is used once, so "Company Email" is never taken for the company.
+        var used = [], find = function (re) {
+          var at = first.findIndex(function (h, i) { return re.test(h) && !used.includes(i); });
+          if (at >= 0) used.push(at);
+          return at;
+        };
+        var email = find(/e-?mail/i), given = find(/first.?name/i), family = find(/last.?name|surname/i);
+        cols = { email: email, company: find(/company|organi[sz]ation|business|vendor/i), name: find(/name|contact/i) };
         if (given >= 0) { cols.name = given; cols.family = family; }
         rows.shift();
       }

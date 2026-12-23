@@ -3,6 +3,7 @@ import base64
 import hashlib
 import hmac
 import os
+import threading
 import time
 from pathlib import Path
 from typing import Optional
@@ -13,7 +14,7 @@ from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-from app.common import log_activity, role_of
+from app.common import clean_email, log_activity, role_of
 from app.config import get_settings
 from app.database import Staff, get_db
 from app.security import read_token, sign_token
@@ -26,15 +27,19 @@ COOKIE = "cleardispatch_session"
 SESSION_SECONDS = 7 * 86400
 SETUP_LINK_SECONDS = 7 * 86400
 MIN_PASSWORD_LENGTH = 10
-MAX_FAILURES, FAILURE_WINDOW = 10, 15 * 60
-_failures = {}  # email -> times of recent failed sign-ins
+FAILURE_WINDOW = 15 * 60
+# Few tries from one place, so a stranger can't lock someone out, and more in total to stop guessing from many places.
+MAX_FAILURES_HERE, MAX_FAILURES_ANYWHERE = 10, 100
+_failures = {}  # (email, address) or email -> times of recent failed sign-ins
+_hashing = threading.BoundedSemaphore(4)  # each check takes 16 MB, so a flood of sign-ins can't use up the memory
 
 
 # ---------------------------------------------------------------------------
 # Passwords and tokens
 # ---------------------------------------------------------------------------
 def _scrypt(password: str, salt: bytes) -> bytes:
-    return hashlib.scrypt(password.encode("utf-8"), salt=salt, n=2**14, r=8, p=5, maxmem=64 * 1024 * 1024)
+    with _hashing:
+        return hashlib.scrypt(password.encode("utf-8"), salt=salt, n=2**14, r=8, p=5, maxmem=64 * 1024 * 1024)
 
 
 def hash_password(password: str) -> str:
@@ -139,18 +144,22 @@ def set_password_page(request: Request, token: str = "", db: Session = Depends(g
 
 
 @router.post("/api/login")
-def login(payload: LoginRequest, response: Response, db: Session = Depends(get_db)):
-    email = payload.email.strip().lower()[:255]
-    recent = [t for t in _failures.get(email, []) if t > time.time() - FAILURE_WINDOW]
-    if len(recent) >= MAX_FAILURES:
+def login(payload: LoginRequest, request: Request, response: Response, db: Session = Depends(get_db)):
+    email = clean_email(payload.email)
+    since = time.time() - FAILURE_WINDOW
+    here = (email, request.client.host if request.client else "")
+    recent = {key: [t for t in _failures.get(key, []) if t > since] for key in (here, email)}
+    if len(recent[here]) >= MAX_FAILURES_HERE or len(recent[email]) >= MAX_FAILURES_ANYWHERE:
         raise HTTPException(status_code=429, detail="Too many attempts. Wait 15 minutes and try again.")
     staff = db.get(Staff, email)
     correct = verify_password(payload.password[:1000], staff.password_hash if staff else "")
     if not correct or not staff.is_active:
         if len(_failures) > 10000:
             _failures.clear()
-        _failures[email] = recent + [time.time()]
+        for key, times in recent.items():
+            _failures[key] = times + [time.time()]
         raise HTTPException(status_code=401, detail="That email or password isn't right.")
+    _failures.pop(here, None)
     _failures.pop(email, None)
     _start_session(response, staff)
     log_activity(db, staff.email, role_of(staff), "session", "signed_in", staff.email)
@@ -166,7 +175,8 @@ def set_password(payload: SetPasswordRequest, response: Response, db: Session = 
         raise HTTPException(status_code=400, detail=f"Use at least {MIN_PASSWORD_LENGTH} characters.")
     staff.password_hash = hash_password(payload.password)
     db.commit()
-    _failures.pop(staff.email, None)
+    for key in [k for k in _failures if k == staff.email or k[0] == staff.email]:
+        _failures.pop(key, None)
     _start_session(response, staff)
     log_activity(db, staff.email, role_of(staff), "session", "password_set", staff.email)
     return {"ok": True}

@@ -236,3 +236,93 @@ def test_pausing_leaves_nobody_half_sent(boss, db, gmail):
     boss.post(f"/api/campaigns/{campaign_id}/start")
     wait_for(boss, campaign_id, "completed")
     assert len({to for _, to, _ in gmail.sent}) == len(gmail.sent) == 60
+
+
+def test_two_people_sending_the_same_list_at_once_never_email_someone_twice(boss, add_staff, gmail):
+    staff = add_staff("ann@company.com")
+    connect(boss, ADMIN)
+    connect(staff, "ann@company.com")
+    mine, theirs = make_campaign(boss, "same", 40), make_campaign(staff, "same", 40)
+    boss.post(f"/api/campaigns/{mine}/start")
+    staff.post(f"/api/campaigns/{theirs}/start")
+    sent = wait_for(boss, mine, "completed")["sent_count"] + wait_for(staff, theirs, "completed")["sent_count"]
+    assert sent == len(gmail.sent) == len({to for _, to, _ in gmail.sent}) == 40
+
+
+def test_someone_whose_email_failed_can_still_be_emailed(boss, gmail, monkeypatch):
+    connect(boss, ADMIN)
+    send = gmail.send
+
+    def refuse(self, msg):
+        raise ValueError("refused")
+
+    monkeypatch.setattr(gmail, "send", refuse)
+    first = make_campaign(boss, "f", 2)
+    boss.post(f"/api/campaigns/{first}/start")
+    assert wait_for(boss, first, "completed")["failed_count"] == 2
+    monkeypatch.setattr(gmail, "send", send)
+    second = make_campaign(boss, "f", 2)
+    boss.post(f"/api/campaigns/{second}/start")
+    assert wait_for(boss, second, "completed")["sent_count"] == 2
+
+
+def test_unreadable_app_password_pauses_instead_of_failing_everyone(boss, db, gmail):
+    connect(boss, ADMIN)
+    campaign_id = make_campaign(boss, "k", 3)
+    db.get(main.SenderAccount, ADMIN).app_password_enc = "saved with another key"
+    db.commit()
+    boss.post(f"/api/campaigns/{campaign_id}/start")
+    result = wait_for(boss, campaign_id, "paused")
+    assert result["failed_count"] == 0 and "App Password" in result["note"]
+    assert recipients(db, campaign_id) == ["queued"] * 3
+    connect(boss, ADMIN)
+    boss.post(f"/api/campaigns/{campaign_id}/start")
+    assert wait_for(boss, campaign_id, "completed")["sent_count"] == 3
+
+
+def test_one_unwritable_email_does_not_block_the_rest(boss, db, gmail):
+    connect(boss, ADMIN)
+    campaign_id = make_campaign(boss, "w", 3)
+    row = db.query(main.CampaignRecipient).filter_by(campaign_id=campaign_id).first()
+    row.recipient_email = "a@[x.com"  # saved by an earlier version; no longer accepted
+    db.commit()
+    boss.post(f"/api/campaigns/{campaign_id}/start")
+    result = wait_for(boss, campaign_id, "completed")
+    assert (result["sent_count"], result["failed_count"]) == (2, 1)
+
+
+def test_only_usable_addresses_are_accepted():
+    for good in ("a@x.com", "First.Last+tag@mail.example.co.in", "o'brien@x.org", "a_b-c@x-y.com"):
+        assert main.clean_email(good) == good.lower()
+    for bad in ("a@[x.com", "a:b@x.com", "a..b@x.com", "a@x", "a@x.com.", "a b@x.com", "\x00a@x.com", "a@x.com\x00", "@x.com", ""):
+        assert main.clean_email(bad) == "", bad
+
+
+def test_long_and_odd_text_is_made_to_fit(boss, db):
+    contact = {"email": "long@to.com", "name": "n\x00" * 400, "company": "c" * 400}
+    body = {"name": "t" * 400, "subject": "Hi\x00", "body_html": "<p>\x00</p>", "contacts": [contact]}
+    campaign_id = boss.post("/api/campaigns/preview", json=body).json()["campaign_id"]
+    campaign = db.get(main.Campaign, campaign_id)
+    row = db.query(main.CampaignRecipient).filter_by(campaign_id=campaign_id).one()
+    assert (len(campaign.name), campaign.subject, campaign.body_html) == (255, "Hi", "<p></p>")
+    assert (row.recipient_name, len(row.company_name)) == ("n" * 255, 255)
+    assert boss.post("/api/campaigns/preview", json={**body, "subject": "s" * 501}).status_code == 400
+
+
+def test_attachment_names_fit_on_any_disk(boss):
+    name = "\u0915" * 200 + "<?>.pdf"
+    saved = boss.post("/api/attachments/upload", files={"files": (name, b"x")}).json()["files"][0]
+    assert len(saved["id"].encode()) <= 255 and saved["id"].endswith("___.pdf")
+    assert main.stored_attachment(saved["id"]).read_bytes() == b"x"
+
+
+def test_oversized_requests_are_turned_away(anonymous):
+    big = b"x" * (main.MAX_REQUEST_MB * 1024 * 1024 + 1)
+    assert anonymous.post("/api/login", content=big).status_code == 413
+    chunks = (big[i : i + 1_000_000] for i in range(0, len(big), 1_000_000))  # sent without saying how long it is
+    assert anonymous.post("/api/login", content=chunks, headers={"Content-Type": "application/json"}).status_code == 413
+
+
+def test_pages_only_allow_their_own_scripts_and_connections(anonymous):
+    policy = anonymous.get("/login").headers["Content-Security-Policy"]
+    assert "default-src 'self'" in policy and "frame-ancestors 'none'" in policy

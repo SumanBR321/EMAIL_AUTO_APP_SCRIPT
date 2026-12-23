@@ -10,7 +10,7 @@ Built according to [DESIGN.md](DESIGN.md) and styled with [THEME.md](THEME.md).
 
 | Feature | Approach 1: Google Apps Script (`control_api/` + `mailer_app/`) | Approach 2: FastAPI + Supabase + Gmail SMTP (`smtp_web_app/`) |
 | :--- | :--- | :--- |
-| **Hosting & Cost** | **$0** (hosted on Google Apps Script + Google Sheets) | Requires Python hosting (e.g., Render, Railway, VPS) + Supabase/SQLite |
+| **Hosting & Cost** | **$0** (hosted on Google Apps Script + Google Sheets) | Requires a server that allows Gmail SMTP (free tiers of Render and Railway block it) + Supabase/SQLite |
 | **Daily Limit per `@gmail.com`** | **100 emails/day** (GAS `MailApp` platform cap) | **500 emails/day** per account, with automatic rollover across several accounts |
 | **Database & Speed** | Google Sheets (8 tabs) | **PostgreSQL (Supabase)** or SQLite (indexed SQL, zero sheet lag) |
 | **Staff Authentication** | Automatic Google OAuth (`Session.getActiveUser()`) | Email and password sign-in, admin-controlled access, encrypted Gmail App Passwords |
@@ -35,6 +35,7 @@ Email Automation web app/
 │   │   ├── dispatch.py   # Background sending engine
 │   │   ├── senders.py    # Sending accounts, 24h limits, rollover
 │   │   ├── admin.py      # Access control, records, Excel/CSV downloads
+│   │   ├── copy_database.py # Moves everything to a new, empty database
 │   │   ├── setup_link.py # Prints a set-password link from the terminal
 │   │   ├── smtp_sender.py# Email building and the Gmail SMTP connection
 │   │   ├── database.py   # SQLAlchemy models (8 tables) and in-place upgrades
@@ -123,7 +124,7 @@ flowchart TD
 ### Key Features
 * **Several Gmail accounts per person**: each sends up to 500 emails in a rolling 24 hours. When one reaches its limit, or Gmail rejects it, the next takes over. If none are left the campaign pauses and can be resumed.
 * **Lists from Excel or CSV**: a single email column is enough. Lists are saved online as soon as they are uploaded and can be found again by file name in **Saved Contacts**.
-* **No double sending**: nobody is emailed twice in a campaign, or again within `WINDOW_DAYS`, even if two people upload the same list.
+* **No double sending**: nobody is emailed twice in a campaign, or again within `WINDOW_DAYS`, even if two people send to the same list at the same moment.
 * **Admin page**: give and remove access, allow the Gmail accounts people add, add lists, and see every campaign, email, contact, unsubscribe and action. Any table downloads as CSV, or everything as one Excel workbook.
 * **Encrypted credentials**: Gmail App Passwords are encrypted at rest (`ENCRYPTION_KEY`) and are never included in downloads.
 
@@ -162,6 +163,8 @@ DAILY_LIMIT=500
 WINDOW_DAYS=30
 ```
 
+**Keep `ENCRYPTION_KEY` when you move to another server.** With a different key the saved App Passwords can't be read, and everyone has to connect their Gmail accounts again.
+
 ### Step 2: Install Dependencies & Start Server
 ```powershell
 cd smtp_web_app
@@ -170,6 +173,8 @@ python -m venv .venv
 .\.venv\Scripts\uvicorn.exe app.main:app --reload --port 8000
 ```
 On startup the app creates any missing tables and upgrades older databases in place. On a public address it refuses to start with the example keys.
+
+On a server, leave out `--reload`, run **one** worker (sending happens inside the app), and put it behind an HTTPS proxy on the same machine.
 
 ### Step 3: Sign In
 Print a link for choosing the administrator's password. Use the same command if an administrator is ever locked out:

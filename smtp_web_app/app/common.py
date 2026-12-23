@@ -1,23 +1,47 @@
 """Small helpers shared by the route modules."""
 import json
 import re
+from datetime import timedelta, timezone
 from html.parser import HTMLParser
 
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
-from app.database import ActivityLog, Staff
+from app.config import get_settings
+from app.database import ActivityLog, Contact, Staff, utcnow
 
-EMAIL_REGEX = re.compile(r"^[^\s@,;<>\"]+@[^\s@,;<>\"]+\.[^\s@,;<>\"]+$")
+# Brackets, colons and the like are legal in theory, but break the email's headers.
+_PART = r"[^\s@,;:<>()\[\]\\\"\x00-\x1f.]+"
+EMAIL_REGEX = re.compile(rf"{_PART}(\.{_PART})*@({_PART}\.)+{_PART}")
 
 
 def clean_email(value: str) -> str:
     """Normalised address, or an empty string if it is not a valid one."""
     email = (value or "").strip().lower()
-    return email if len(email) <= 255 and EMAIL_REGEX.match(email) else ""
+    return email if len(email) <= 255 and EMAIL_REGEX.fullmatch(email) else ""
 
 
 def role_of(staff: Staff) -> str:
     return "admin" if staff.is_admin else "staff"
+
+
+def _cooldown_start():
+    return utcnow() - timedelta(days=get_settings().WINDOW_DAYS)
+
+
+def in_cooldown(contact) -> bool:
+    if not contact.last_sent_at or contact.last_status not in ("sent", "pending"):
+        return False
+    return contact.last_sent_at.replace(tzinfo=timezone.utc) > _cooldown_start()
+
+
+def may_be_emailed():
+    """The same rule as a database filter: not unsubscribed, and not emailed recently."""
+    return Contact.is_suppressed.is_(False) & or_(
+        Contact.last_sent_at.is_(None),
+        Contact.last_sent_at <= _cooldown_start(),
+        Contact.last_status.not_in(("sent", "pending")),
+    )
 
 
 def log_activity(

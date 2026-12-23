@@ -14,11 +14,12 @@ from email.message import EmailMessage
 from pathlib import Path
 from typing import Callable, List, Optional
 
+from cryptography.fernet import InvalidToken
 from sqlalchemy import and_, delete, select, update
 from sqlalchemy.orm import Session
 
 from app import smtp_sender
-from app.common import log_activity
+from app.common import in_cooldown, log_activity, may_be_emailed
 from app.config import get_settings
 from app.database import Campaign, CampaignRecipient, Contact, SendLog, SenderAccount, SessionLocal, Staff, utcnow
 from app.security import decrypt_secret, generate_unsub_token
@@ -45,6 +46,7 @@ class Job:
     sender_email: str
     password_enc: str
     message: EmailMessage
+    contact_before: dict  # restored if the email doesn't go out
 
 
 @dataclass
@@ -113,7 +115,26 @@ class Dispatcher:
                 .where(Contact.email.in_(sent))
                 .values(last_sent_at=now, last_status="sent", last_staff_email=self.staff_email)
             )
+        self._release(*[job for job, status, _ in self.unsaved if status != "sent"])
         self.unsaved = []
+
+    def _claim(self, email: str) -> bool:
+        """Mark this contact as being emailed, unless a colleague's campaign got there first.
+
+        The database lets only one campaign win. Saved on its own, so two campaigns never wait on each other.
+        """
+        claimed = self.db.execute(
+            update(Contact)
+            .where(Contact.email == email, may_be_emailed())
+            .values(last_sent_at=utcnow(), last_status="pending", last_staff_email=self.staff_email)
+            .execution_options(synchronize_session=False)
+        ).rowcount
+        self.db.commit()
+        return bool(claimed)
+
+    def _release(self, *jobs: Job) -> None:
+        for job in jobs:
+            self.db.execute(update(Contact).where(Contact.email == job.email, Contact.last_status == "pending").values(**job.contact_before))
 
     def _next_row(self):
         """The next queued recipient with everything that may have changed since the last one, in a single query."""
@@ -128,6 +149,7 @@ class Dispatcher:
                 Contact.is_suppressed,
                 Contact.last_sent_at,
                 Contact.last_status,
+                Contact.last_staff_email,
                 SenderAccount.is_approved,
                 SenderAccount.blocked_by,
                 SenderAccount.app_password_enc,
@@ -142,7 +164,7 @@ class Dispatcher:
             .limit(1)
         ).one()
 
-    def reserve_next(self, was_emailed_recently: Callable) -> Optional[Job]:
+    def reserve_next(self) -> Optional[Job]:
         """Save what has finished and reserve the next recipient. None when there is nothing more to send."""
         while True:
             row = self._next_row()
@@ -156,10 +178,9 @@ class Dispatcher:
                 break
 
             # Things may have changed since the preview: an unsubscribe, or a colleague emailing the same person.
-            skip = "Unsubscribed" if row.is_suppressed else "Emailed recently" if was_emailed_recently(row) else ""
+            skip = "Unsubscribed" if row.is_suppressed else "Emailed recently" if in_cooldown(row) else ""
             if skip:
-                self._save({"id": row.id, "status": "skipped", "error_message": skip})
-                self.db.commit()
+                self._skip(row, "skipped", skip)
                 continue
 
             usable = row.is_approved and not row.blocked_by and row.app_password_enc
@@ -169,7 +190,19 @@ class Dispatcher:
                     break
                 continue
 
-            job = Job(row.id, row.recipient_email, f"log_{uuid.uuid4().hex[:16]}", self.sender, row.app_password_enc, self._write_email(row))
+            try:
+                message = self._write_email(row)
+            except OSError:
+                raise  # an attachment can't be read, which isn't about this recipient
+            except Exception as exc:
+                self._skip(row, "failed", f"This email couldn't be written: {exc}"[:400])
+                continue
+            if not self._claim(row.recipient_email):
+                self._skip(row, "skipped", "Emailed recently")
+                continue
+
+            before = {"last_sent_at": row.last_sent_at, "last_status": row.last_status, "last_staff_email": row.last_staff_email}
+            job = Job(row.id, row.recipient_email, f"log_{uuid.uuid4().hex[:16]}", self.sender, row.app_password_enc, message, before)
             self._save({"id": row.id, "status": "pending", "error_message": ""})
             self.db.add(
                 SendLog(
@@ -188,10 +221,18 @@ class Dispatcher:
         self.db.commit()
         return None
 
+    def _skip(self, row, status: str, reason: str) -> None:
+        """Record that this recipient gets no email from this campaign."""
+        self._save({"id": row.id, "status": status, "error_message": reason})
+        if status == "failed":
+            self.db.execute(update(Campaign).where(Campaign.campaign_id == self.campaign_id).values(failed_count=Campaign.failed_count + 1))
+        self.db.commit()
+
     def put_back(self, *jobs: Job) -> None:
         """Return recipients whose email never went out to the queue."""
         self.db.execute(update(CampaignRecipient).where(CampaignRecipient.id.in_([j.recipient_id for j in jobs])).values(status="queued"))
         self.db.execute(delete(SendLog).where(SendLog.log_id.in_([j.log_id for j in jobs])))
+        self._release(*jobs)
         self.db.commit()
 
     # ----- Gmail side -----
@@ -212,7 +253,11 @@ class Dispatcher:
     def _send(self, job: Job) -> None:
         password_enc, connection = self.connections.get(job.sender_email, (None, None))
         if password_enc != job.password_enc:
-            connection = smtp_sender.GmailSession(job.sender_email, decrypt_secret(job.password_enc))
+            try:
+                password = decrypt_secret(job.password_enc)
+            except InvalidToken as exc:  # ENCRYPTION_KEY has changed since it was saved
+                raise SenderRejected("The saved App Password can't be read any more.") from exc
+            connection = smtp_sender.GmailSession(job.sender_email, password)
             self.connections[job.sender_email] = (job.password_enc, connection)
         connection.send(job.message)
 
@@ -233,7 +278,7 @@ class Dispatcher:
         log_activity(self.db, self.staff_email, "staff", "campaign", "sending_account_skipped", sender, {"reason": str(exc)[:300]}, "blocked")
         self.choose_sender()
 
-    def run(self, was_emailed_recently: Callable) -> None:
+    def run(self) -> None:
         self.choose_sender()
         sending: Optional[Future] = None
         current: Optional[Job] = None
@@ -241,7 +286,7 @@ class Dispatcher:
         with ThreadPoolExecutor(max_workers=1) as gmail:
             try:
                 while True:
-                    upcoming = None if self.ending else self.reserve_next(was_emailed_recently)
+                    upcoming = None if self.ending else self.reserve_next()
                     if sending:
                         try:
                             sending.result()
@@ -271,7 +316,7 @@ class Dispatcher:
             finish(self.db, self.campaign_id, self.staff_email, self.ending)
 
 
-def run_campaign(campaign_id: str, staff_email: str, find_attachment: Callable, was_emailed_recently: Callable) -> None:
+def run_campaign(campaign_id: str, staff_email: str, find_attachment: Callable) -> None:
     with SessionLocal(expire_on_commit=False) as db:
         staff, campaign = db.get(Staff, staff_email), db.get(Campaign, campaign_id)
         if not staff or not campaign:
@@ -281,4 +326,4 @@ def run_campaign(campaign_id: str, staff_email: str, find_attachment: Callable, 
             note = "An attachment is no longer on the server. Stop this campaign and create it again."
             finish(db, campaign_id, staff_email, Ending("paused", "attachment_missing", note))
             return
-        Dispatcher(db, campaign, staff, attachments).run(was_emailed_recently)
+        Dispatcher(db, campaign, staff, attachments).run()

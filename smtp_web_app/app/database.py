@@ -18,7 +18,8 @@ else:
 if make_url(settings.DATABASE_URL).get_dialect().driver == "psycopg":
     # Supabase's transaction pooler (port 6543) does not support prepared statements.
     connect_args["prepare_threshold"] = None
-engine = create_engine(settings.DATABASE_URL, connect_args=connect_args)
+# Room for everyone sending at once. Supabase's free pooler accepts 200 connections.
+engine = create_engine(settings.DATABASE_URL, connect_args=connect_args, pool_size=10, max_overflow=20)
 
 
 @event.listens_for(engine, "checkin")

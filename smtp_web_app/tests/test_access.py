@@ -49,6 +49,8 @@ def test_sign_in_and_lockout(boss, anonymous):
     assert sign_in("nobody@company.com", PASSWORD) == 401
     assert [sign_in(ADMIN, "wrong") for _ in range(11)] == [401] * 10 + [429]
     assert sign_in(ADMIN, PASSWORD) == 429
+    elsewhere = TestClient(main.app, client=("203.0.113.5", 50000))  # a stranger's guesses don't lock out the real person
+    assert elsewhere.post("/api/login", json={"email": ADMIN, "password": PASSWORD}).status_code == 200
     cookie = boss.cookies.get(main.auth.COOKIE)
     assert cookie and boss.get("/api/context").status_code == 200
     boss.post("/api/logout")

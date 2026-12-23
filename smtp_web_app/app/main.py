@@ -2,23 +2,23 @@
 import io
 import json
 import os
+import re
 import threading
 import uuid
 import zipfile
-from datetime import timedelta, timezone
 from pathlib import Path
 from typing import List, Optional
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 from openpyxl import load_workbook
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from app import admin, auth, senders
 from app.auth import require_admin, require_staff, templates
-from app.common import clean_email, log_activity, role_of
+from app.common import clean_email, in_cooldown, log_activity, may_be_emailed, role_of
 from app.config import check_secrets, get_settings
 from app.database import (
     Campaign,
@@ -44,7 +44,53 @@ for module in (auth, senders, admin):
 MAX_CONTACTS_LISTED = 5000
 MAX_SHEET_ROWS = 50_000
 MAX_SHEET_MB = 10
+MAX_REQUEST_MB = 25
 MAX_TOTAL_ATTACHMENTS_MB = 18  # Gmail allows 25 MB after encoding, which adds about a third
+
+
+# Even if something slipped into a page, it couldn't load code from, or send data to, another site.
+CONTENT_SECURITY_POLICY = "; ".join(
+    [
+        "default-src 'self'",
+        "script-src 'self' 'unsafe-inline'",
+        "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+        "font-src https://fonts.gstatic.com",
+        "img-src https: data:",
+        "object-src 'none'",
+        "base-uri 'none'",
+        "form-action 'self'",
+        "frame-ancestors 'none'",
+    ]
+)
+
+
+class LimitRequestSize:
+    """Turn away oversized requests before they fill the disk or memory. Uploads are read before sign-in is checked."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        too_large = HTTPException(status_code=413, detail=f"That's too large. Send up to {MAX_REQUEST_MB} MB at a time.")
+        limit, received = MAX_REQUEST_MB * 1024 * 1024, 0
+        length = dict(scope["headers"]).get(b"content-length", b"0")
+        if not length.isdigit() or int(length) > limit:
+            return await JSONResponse({"detail": too_large.detail}, status_code=413)(scope, receive, send)
+
+        async def counted():  # a request doesn't have to say how long it is
+            nonlocal received
+            message = await receive()
+            received += len(message.get("body", b""))
+            if received > limit:
+                raise too_large
+            return message
+
+        await self.app(scope, counted, send)
+
+
+app.add_middleware(LimitRequestSize)
 
 
 @app.middleware("http")
@@ -53,6 +99,9 @@ async def security_headers(request: Request, call_next):
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["Referrer-Policy"] = "same-origin"
+    response.headers["Content-Security-Policy"] = CONTENT_SECURITY_POLICY
+    if settings.BASE_URL.startswith("https://"):
+        response.headers["Strict-Transport-Security"] = "max-age=31536000"
     if request.url.path.startswith("/api/") or request.url.path == "/":
         response.headers["Cache-Control"] = "no-store"
     return response
@@ -80,12 +129,6 @@ def merge_tags(current: str, new: str) -> str:
     if new in tags or len(", ".join(tags + [new])) > 255:
         return current or ""
     return ", ".join(tags + [new])
-
-
-def in_cooldown(contact: Contact) -> bool:
-    if not contact.last_sent_at or contact.last_status not in ("sent", "pending"):
-        return False
-    return contact.last_sent_at.replace(tzinfo=timezone.utc) > utcnow() - timedelta(days=settings.WINDOW_DAYS)
 
 
 def save_contacts(db: Session, items: List["ContactInput"], added_by: str):
@@ -138,6 +181,11 @@ class ContactInput(BaseModel):
     name: str = ""
     company: str = ""
     tags: str = ""
+
+    @field_validator("name", "company", "tags")
+    @classmethod
+    def fit_the_column(cls, value: str) -> str:
+        return value.replace("\x00", "").strip()[:255]
 
 
 class PreviewRequest(BaseModel):
@@ -201,17 +249,9 @@ def list_contacts(
     if term:
         columns = (Contact.email, Contact.name, Contact.company, Contact.tags)
         q = q.filter(or_(*(col.icontains(term, autoescape=True) for col in columns)))
-    cutoff = utcnow() - timedelta(days=settings.WINDOW_DAYS)
     if eligible_only:
         # Filter before the limit, so eligible contacts are never hidden behind ineligible ones.
-        q = q.filter(
-            Contact.is_suppressed.is_(False),
-            or_(
-                Contact.last_sent_at.is_(None),
-                Contact.last_sent_at <= cutoff,
-                Contact.last_status.not_in(("sent", "pending")),
-            ),
-        )
+        q = q.filter(may_be_emailed())
     rows = q.order_by(Contact.updated_at.desc(), Contact.email).limit(MAX_CONTACTS_LISTED + 1).all()
     truncated = len(rows) > MAX_CONTACTS_LISTED
     rows = rows[:MAX_CONTACTS_LISTED]
@@ -251,6 +291,7 @@ def read_sheet(file: UploadFile = File(...), staff: Staff = Depends(require_staf
     data = file.file.read(MAX_SHEET_MB * 1024 * 1024 + 1)
     if len(data) > MAX_SHEET_MB * 1024 * 1024:
         raise HTTPException(status_code=400, detail=f"This file is larger than {MAX_SHEET_MB} MB.")
+    rows = []
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
             if sum(entry.file_size for entry in archive.infolist()) > 300 * 1024 * 1024:
@@ -284,7 +325,8 @@ def upload_attachments(files: List[UploadFile] = File(...), staff: Staff = Depen
     saved = []
     for f in files:
         data = f.file.read(max_bytes + 1)
-        name = Path((f.filename or "attachment").replace("\\", "/")).name[-120:]
+        name = Path((f.filename or "attachment").replace("\\", "/")).name
+        name = re.sub(r'[\x00-\x1f<>:"|?*]', "_", name).encode("utf-8")[-160:].decode("utf-8", "ignore")  # disks allow 255 bytes
         if len(data) > max_bytes:
             raise HTTPException(status_code=400, detail=f"'{name}' is larger than {settings.MAX_ATTACHMENT_MB} MB.")
         file_id = f"{uuid.uuid4().hex}__{name}"
@@ -303,6 +345,9 @@ def preview_campaign(req: PreviewRequest, staff: Staff = Depends(require_staff),
         raise HTTPException(status_code=400, detail="An attachment is missing. Remove it and attach it again.")
     if sum(path.stat().st_size for path in attachments) > MAX_TOTAL_ATTACHMENTS_MB * 1024 * 1024:
         raise HTTPException(status_code=400, detail=f"The attachments add up to more than {MAX_TOTAL_ATTACHMENTS_MB} MB, which Gmail won't send.")
+    subject = req.subject.replace("\x00", "").strip()
+    if len(subject) > 500:
+        raise HTTPException(status_code=400, detail="The subject is too long. Keep it under 500 characters.")
     campaign_id = f"camp_{uuid.uuid4().hex[:12]}"
 
     total = len(req.contacts)
@@ -345,9 +390,9 @@ def preview_campaign(req: PreviewRequest, staff: Staff = Depends(require_staff),
     campaign = Campaign(
         campaign_id=campaign_id,
         staff_email=staff.email,
-        name=req.name.strip() or "Vendor Outreach",
-        subject=req.subject.strip(),
-        body_html=req.body_html,
+        name=req.name.replace("\x00", "").strip()[:255] or "Vendor Outreach",
+        subject=subject,
+        body_html=req.body_html.replace("\x00", ""),
         attachment_paths_json=json.dumps([path.name for path in attachments]),
         total_count=sendable,
         status="draft",
@@ -397,7 +442,7 @@ def _dispatch_after(previous: Optional[threading.Thread], campaign_id: str, staf
     """Wait for any earlier worker to finish, so a quick pause and resume never sends twice."""
     if previous:
         previous.join()
-    run_campaign(campaign_id, staff_email, stored_attachment, in_cooldown)
+    run_campaign(campaign_id, staff_email, stored_attachment)
 
 
 def _change_status(db: Session, campaign_id: str, allowed: tuple, new_status: str, error: str):
