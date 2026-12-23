@@ -3,7 +3,6 @@ import io
 import json
 import os
 import threading
-import time
 import uuid
 import zipfile
 from datetime import timedelta, timezone
@@ -25,7 +24,6 @@ from app.database import (
     Campaign,
     CampaignRecipient,
     Contact,
-    SendLog,
     SenderAccount,
     SessionLocal,
     Staff,
@@ -34,17 +32,9 @@ from app.database import (
     init_db,
     utcnow,
 )
-from app.security import decrypt_secret, generate_unsub_token, verify_unsub_token
+from app.dispatch import run_campaign
+from app.security import verify_unsub_token
 from app.senders import daily_capacity, my_senders, next_sender, remaining_quota, why_nothing_can_send
-from app.smtp_sender import (
-    GmailSession,
-    GmailUnreachable,
-    SenderLimitReached,
-    SenderRejected,
-    build_email_html,
-    build_message,
-    render_merge_fields,
-)
 
 settings = get_settings()
 app = FastAPI(title=settings.APP_NAME, docs_url=None, redoc_url=None, openapi_url=None)
@@ -407,7 +397,7 @@ def _dispatch_after(previous: Optional[threading.Thread], campaign_id: str, staf
     """Wait for any earlier worker to finish, so a quick pause and resume never sends twice."""
     if previous:
         previous.join()
-    _dispatch_worker(campaign_id, staff_email)
+    run_campaign(campaign_id, staff_email, stored_attachment, in_cooldown)
 
 
 def _change_status(db: Session, campaign_id: str, allowed: tuple, new_status: str, error: str):
@@ -420,131 +410,6 @@ def _change_status(db: Session, campaign_id: str, allowed: tuple, new_status: st
     db.commit()
     if not changed:
         raise HTTPException(status_code=409, detail=error)
-
-
-def _finish(db: Session, campaign: Campaign, status: str, action: str, note: str = ""):
-    """End this run, unless the person has paused or stopped the campaign in the meantime."""
-    campaign_id, staff_email = campaign.campaign_id, campaign.staff_email
-    changed = (
-        db.query(Campaign)
-        .filter(Campaign.campaign_id == campaign_id, Campaign.status == "active")
-        .update({"status": status, "status_note": note}, synchronize_session=False)
-    )
-    db.commit()
-    if changed:
-        log_activity(db, staff_email, "staff", "campaign", action, campaign_id, {"note": note} if note else None, "blocked" if note else "success")
-
-
-def _dispatch_worker(campaign_id: str, staff_email: str):
-    """Send queued recipients one by one, moving to the next Gmail account when one reaches its limit."""
-    db = SessionLocal()
-    sessions = {}  # sender email -> GmailSession
-    try:
-        staff = db.get(Staff, staff_email)
-        campaign = db.get(Campaign, campaign_id)
-        if not staff or not campaign:
-            return
-        attachments = [stored_attachment(p) for p in json.loads(campaign.attachment_paths_json or "[]")]
-        if None in attachments:
-            return _finish(db, campaign, "paused", "attachment_missing", "An attachment is no longer on the server. Stop this campaign and create it again.")
-
-        while True:
-            db.expire_all()  # see changes made by other requests
-            if campaign.status != "active":
-                break
-            if not staff.is_active:
-                _finish(db, campaign, "paused", "access_removed", "This person no longer has access.")
-                break
-
-            rec = (
-                db.query(CampaignRecipient)
-                .filter(CampaignRecipient.campaign_id == campaign_id, CampaignRecipient.status == "queued")
-                .order_by(CampaignRecipient.id.asc())
-                .first()
-            )
-            if not rec:
-                _finish(db, campaign, "completed", "campaign_completed")
-                break
-
-            # Things may have changed since the preview: an unsubscribe, or a colleague emailing the same person.
-            contact = db.get(Contact, rec.recipient_email)
-            skip = "Unsubscribed" if contact and contact.is_suppressed else "Emailed recently" if contact and in_cooldown(contact) else ""
-            if skip:
-                rec.status, rec.error_message = "skipped", skip
-                db.commit()
-                continue
-
-            accounts = my_senders(db, staff_email)
-            sender_email = next_sender(accounts)
-            if not sender_email:
-                _finish(db, campaign, "paused", "no_account_available", why_nothing_can_send(accounts))
-                break
-            sender = db.get(SenderAccount, sender_email)
-
-            unsub_url = f"{settings.BASE_URL.rstrip('/')}/unsubscribe?token={generate_unsub_token(rec.recipient_email)}"
-            body = render_merge_fields(campaign.body_html, rec.recipient_name, rec.company_name)
-            message = build_message(
-                sender_email=sender_email,
-                sender_name=f"{staff.display_name} - {settings.AGENCY_NAME}" if staff.display_name else settings.AGENCY_NAME,
-                recipient_email=rec.recipient_email,
-                subject=render_merge_fields(campaign.subject, rec.recipient_name, rec.company_name, as_html=False),
-                html_body=build_email_html(body, settings.AGENCY_NAME, settings.AGENCY_POSTAL_ADDRESS),
-                unsub_url=unsub_url,
-                attachments=attachments,
-                reply_to=staff.reply_to,
-            )
-            send_log = SendLog(
-                log_id=f"log_{uuid.uuid4().hex[:16]}",
-                campaign_id=campaign_id,
-                staff_email=staff_email,
-                sender_email=sender_email,
-                recipient_email=rec.recipient_email,
-                subject=campaign.subject,
-                status="pending",
-            )
-            rec.status = "pending"
-            db.add(send_log)
-            password_enc = sender.app_password_enc
-            db.commit()
-
-            try:
-                session = sessions.get(sender_email)
-                if not session or session.password_enc != password_enc:
-                    session = sessions[sender_email] = GmailSession(sender_email, decrypt_secret(password_enc))
-                    session.password_enc = password_enc
-                session.send(message)
-            except (SenderRejected, SenderLimitReached, GmailUnreachable) as exc:
-                # Nothing went out, so this recipient goes back in the queue.
-                rec.status = "queued"
-                db.delete(send_log)
-                if isinstance(exc, SenderRejected):
-                    sender.problem = "Gmail rejected the App Password"
-                elif isinstance(exc, SenderLimitReached):
-                    sender.blocked_until = utcnow() + timedelta(hours=exc.hours)
-                db.commit()
-                if isinstance(exc, GmailUnreachable):
-                    _finish(db, campaign, "paused", "gmail_unreachable", "The server couldn't reach Gmail. Click Resume to try again.")
-                    break
-                log_activity(db, staff_email, "staff", "campaign", "sending_account_skipped", sender_email, {"reason": str(exc)[:300]}, "blocked")
-                continue
-            except Exception as exc:
-                rec.status = send_log.status = "failed"
-                rec.error_message = send_log.error_message = str(exc)[:400]
-                campaign.failed_count += 1
-            else:
-                rec.status = send_log.status = "sent"
-                campaign.sent_count += 1
-                if contact:
-                    contact.last_sent_at = utcnow()
-                    contact.last_status = "sent"
-                    contact.last_staff_email = staff_email
-            send_log.completed_at = utcnow()
-            db.commit()
-            time.sleep(settings.SEND_DELAY_SECONDS)
-    finally:
-        for session in sessions.values():
-            session.close()
-        db.close()
 
 
 def own_campaign(campaign_id: str, staff: Staff = Depends(require_staff), db: Session = Depends(get_db)) -> Campaign:

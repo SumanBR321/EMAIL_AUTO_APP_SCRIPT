@@ -52,7 +52,6 @@ class FakeGmail:
 @pytest.fixture(autouse=True)
 def gmail(monkeypatch):
     FakeGmail.sent, FakeGmail.behaviour = [], {}
-    monkeypatch.setattr(main, "GmailSession", FakeGmail)
     monkeypatch.setattr(smtp_sender, "GmailSession", FakeGmail)
     monkeypatch.setattr(main.settings, "SEND_DELAY_SECONDS", 0.02)
     return FakeGmail

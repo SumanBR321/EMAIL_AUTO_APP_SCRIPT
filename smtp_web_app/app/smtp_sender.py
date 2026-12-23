@@ -2,6 +2,7 @@
 import html
 import mimetypes
 import smtplib
+import time
 from email.message import EmailMessage
 from email.utils import formataddr
 from pathlib import Path
@@ -94,10 +95,11 @@ class GmailSession:
     """A signed-in Gmail connection, reused between emails so Gmail doesn't see a new login for each one."""
 
     MAX_PER_CONNECTION = 50
+    CHECK_AFTER_IDLE_SECONDS = 10
 
     def __init__(self, email: str, app_password: str):
         self.email, self.app_password = email, app_password
-        self.server, self.count = None, 0
+        self.server, self.count, self.last_used = None, 0, 0.0
 
     def connect(self) -> None:
         self.close()
@@ -115,11 +117,15 @@ class GmailSession:
         except OSError as exc:
             server.close()
             raise GmailUnreachable(str(exc)) from exc
-        self.server, self.count = server, 0
+        self.server, self.count, self.last_used = server, 0, time.monotonic()
 
     def _is_alive(self) -> bool:
+        if self.server is None:
+            return False
+        if time.monotonic() - self.last_used < self.CHECK_AFTER_IDLE_SECONDS:
+            return True  # used a moment ago, so asking again would only slow things down
         try:
-            return self.server is not None and self.server.noop()[0] == 250
+            return self.server.noop()[0] == 250
         except OSError:
             return False
 
@@ -132,7 +138,9 @@ class GmailSession:
         except smtplib.SMTPException as exc:
             if _is_over_limit(exc):
                 raise SenderLimitReached(str(exc), hours=24) from exc
+            self.close()  # start the next email on a clean connection
             raise
+        self.last_used = time.monotonic()
 
     def close(self) -> None:
         if self.server:

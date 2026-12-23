@@ -1,7 +1,9 @@
 """SQLAlchemy database models & session setup (SQLite or PostgreSQL/Supabase)."""
+import time
 from datetime import datetime, timezone
-from sqlalchemy import Boolean, Column, DateTime, ForeignKey, Integer, String, Text, create_engine, inspect, text
+from sqlalchemy import Boolean, Column, DateTime, ForeignKey, Integer, String, Text, create_engine, event, inspect, text
 from sqlalchemy.engine import make_url
+from sqlalchemy.exc import DisconnectionError
 from sqlalchemy.orm import declarative_base, sessionmaker
 
 from app.config import get_settings
@@ -16,7 +18,24 @@ else:
 if make_url(settings.DATABASE_URL).get_dialect().driver == "psycopg":
     # Supabase's transaction pooler (port 6543) does not support prepared statements.
     connect_args["prepare_threshold"] = None
-engine = create_engine(settings.DATABASE_URL, connect_args=connect_args, pool_pre_ping=True)
+engine = create_engine(settings.DATABASE_URL, connect_args=connect_args)
+
+
+@event.listens_for(engine, "checkin")
+def _note_when_idle(_connection, record):
+    record.info["idle_since"] = time.monotonic()
+
+
+@event.listens_for(engine, "checkout")
+def _check_if_idle(connection, record, _proxy):
+    """Test connections that have been idle for a while. Testing every time doubles the wait on a distant database."""
+    if time.monotonic() - record.info.get("idle_since", time.monotonic()) > 20:
+        try:
+            engine.dialect.do_ping(connection)
+        except Exception as exc:
+            raise DisconnectionError() from exc  # the pool replaces it with a new one
+
+
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 Base = declarative_base()
 

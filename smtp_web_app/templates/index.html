@@ -14,8 +14,8 @@
       --color-primary: #B8441D;
       --color-primary-hover: #A83C18;
       --color-primary-soft: #F0C0B8;
-      --color-download: #1F7A4D;
-      --color-download-hover: #18633E;
+      --color-download: #4A7C62;
+      --color-download-hover: #3E6B54;
       --color-primary-tint: rgba(226, 101, 59, 0.12);
       --color-bg-canvas: #F8F8F7;
       --color-bg-surface: #FFFFFF;
@@ -166,6 +166,20 @@
     .btn-primary:hover:not(:disabled) { background: var(--color-primary-hover); }
     .btn-secondary { background: #FFFFFF; border-color: var(--color-border); color: var(--color-text-primary); }
     .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+    /* Loading: an orange ring on its own, beside text, or in place of a button's label. */
+    .ring, .btn.busy::after {
+      content: ""; display: inline-block; width: 14px; height: 14px; border-radius: 50%; vertical-align: -2px;
+      border: 2px solid rgba(184, 68, 29, 0.22); border-top-color: var(--color-primary); animation: spin 0.7s linear infinite;
+    }
+    .ring { margin-right: 8px; }
+    .ring.large { width: 28px; height: 28px; border-width: 3px; margin: 0; }
+    .btn.busy, .btn.busy:hover { position: relative; pointer-events: none; opacity: 1; background: #FFFFFF; border-color: var(--color-border); color: transparent; }
+    .btn.busy::after { position: absolute; top: calc(50% - 7px); left: calc(50% - 7px); }
+    .btn.busy.with-text { color: var(--color-text-primary); }
+    .btn.busy.with-text::after { position: static; }
+    .loading-row td { text-align: center; padding: 40px 14px; border-bottom: none; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
     .btn-download { background: var(--color-download); color: #FFFFFF; }
     .btn-download:hover { background: var(--color-download-hover); }
 
@@ -314,7 +328,7 @@
     <div class="user-section">
       <div class="quota-pill" title="Emails you can still send in this 24-hour window, across all your sending accounts">
         <div class="quota-dot"></div>
-        <span><strong id="quotaNumber" class="tabular-nums">--</strong> / <span id="quotaTotal" class="tabular-nums">--</span></span>
+        <span><strong id="quotaNumber" class="tabular-nums"><span class="ring" style="margin:0;"></span></strong> / <span id="quotaTotal" class="tabular-nums">--</span></span>
       </div>
       <div class="user-profile-badge" onclick="openProfileModal()" title="Sending accounts and settings">
         <div class="avatar-circle" id="userAvatar">A</div>
@@ -442,7 +456,7 @@
         </div>
         <div style="display:flex; gap:10px;">
           <button class="btn btn-secondary" onclick="switchView('compose')">&larr; Back</button>
-          <button class="btn btn-primary" id="btnStartDispatch" onclick="startDispatch()" disabled>Start Background Dispatch &rarr;</button>
+          <button class="btn btn-primary" id="btnStartDispatch" onclick="run(this, startDispatch)" disabled>Start Background Dispatch &rarr;</button>
         </div>
       </div>
       <div class="card empty-state" id="previewEmpty">
@@ -542,11 +556,11 @@
           <div class="card" style="grid-column: span 6;">
             <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:10px;">
               <div><h3 class="card-title">Requests</h3><p class="card-hint">Gmail accounts people have added and want to send from.</p></div>
-              <button class="btn btn-primary btn-sm allow-all" onclick="allowAllRequests()">Allow All</button>
+              <button class="btn btn-primary btn-sm allow-all" onclick="run(this, allowAllRequests)">Allow All</button>
             </div>
             <div class="request-list"></div>
           </div>
-          <form class="card" style="grid-column: span 6;" onsubmit="addPerson(event)">
+          <form class="card" style="grid-column: span 6;" onsubmit="run(event.submitter, function () { return addPerson(event); })">
             <h3 class="card-title">Give someone access</h3>
             <p class="card-hint">They get a link to choose their own password.</p>
             <div class="inline-form">
@@ -574,7 +588,7 @@
           <button class="btn btn-primary" id="btnAddList" onclick="el('adminListInput').click()">Add a List</button>
           <input type="file" id="adminListInput" accept=".csv,.xlsx" hidden onchange="handleAdminList(event)">
           <button class="btn btn-primary" id="btnLift" onclick="openModal('liftModal')">Lift Suppression</button>
-          <button class="btn btn-secondary" onclick="loadAdminTable()">Refresh</button>
+          <button class="btn btn-secondary" onclick="run(this, loadAdminTable)">Refresh</button>
           <a class="btn btn-download" id="adminCsvLink" download><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"></path><path d="M7 10l5 5 5-5"></path><path d="M4 20h16"></path></svg>Download CSV</a>
         </div>
         <p class="card-hint" id="adminListStatus" aria-live="polite" hidden></p>
@@ -582,8 +596,8 @@
         <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; padding:14px 14px 0;">
           <span class="muted" id="adminNote" aria-live="polite"></span>
           <span style="display:flex; gap:8px;">
-            <button class="btn btn-secondary btn-sm" id="adminPrev" onclick="pageAdminTable(-1)">Previous</button>
-            <button class="btn btn-secondary btn-sm" id="adminNext" onclick="pageAdminTable(1)">Next</button>
+            <button class="btn btn-secondary btn-sm" id="adminPrev" onclick="run(this, function () { return pageAdminTable(-1); })">Previous</button>
+            <button class="btn btn-secondary btn-sm" id="adminNext" onclick="run(this, function () { return pageAdminTable(1); })">Next</button>
           </span>
         </div>
       </div>
@@ -598,7 +612,7 @@
       <div class="request-list"></div>
       <div class="modal-actions">
         <button class="btn btn-secondary" onclick="closeModal('requestsModal')">Later</button>
-        <button class="btn btn-primary allow-all" onclick="allowAllRequests()">Allow All</button>
+        <button class="btn btn-primary allow-all" onclick="run(this, allowAllRequests)">Allow All</button>
       </div>
     </div>
   </div>
@@ -628,9 +642,9 @@
       <div class="form-group"><label class="form-label" for="profDisplayName">Your name, as recipients see it</label><input type="text" id="profDisplayName" class="input-text"></div>
       <div class="form-group"><label class="form-label" for="profReplyTo">Send replies to (optional)</label><input type="email" id="profReplyTo" class="input-text" placeholder="team@company.com"></div>
       <div class="modal-actions">
-        <button class="btn btn-secondary" style="margin-right:auto;" onclick="signOut()">Sign Out</button>
+        <button class="btn btn-secondary" style="margin-right:auto;" onclick="run(this, signOut)">Sign Out</button>
         <button class="btn btn-secondary" onclick="closeProfileModal()">Close</button>
-        <button class="btn btn-primary" onclick="saveProfile()">Save</button>
+        <button class="btn btn-primary" onclick="run(this, saveProfile)">Save</button>
       </div>
     </div>
   </div>
@@ -709,7 +723,7 @@
       <div class="form-group"><label class="form-label">Justification (min 10 chars)</label><textarea id="liftReason" class="textarea-input"></textarea></div>
       <div style="display:flex; justify-content:flex-end; gap:10px;">
         <button class="btn btn-secondary" onclick="closeModal('liftModal')">Cancel</button>
-        <button class="btn btn-primary" onclick="submitLift()">Confirm</button>
+        <button class="btn btn-primary" onclick="run(this, submitLift)">Confirm</button>
       </div>
     </div>
   </div>
@@ -718,7 +732,7 @@
 
   <script>
     var state = {
-      staff: null, attachments: [], savedContacts: [], selected: {},
+      staff: null, attachments: [], uploading: 0, savedContacts: [], selected: {},
       preview: null,    // { id, snapshot, sendable, started } from the last Validate & Preview
       dispatch: null    // latest status of the campaign shown on the Dispatch page
     };
@@ -727,6 +741,18 @@
     function el(id) { return document.getElementById(id); }
     function esc(v) {
       return String(v == null ? "" : v).replace(/[&<>"']/g, function (c) { return "&#" + c.charCodeAt(0) + ";"; });
+    }
+    var RING = '<span class="ring" role="img" aria-label="Loading"></span>';
+    function showLoading(target, message) { target.innerHTML = RING + esc(message); }
+    function showTableLoading(tbody) { tbody.innerHTML = '<tr class="loading-row"><td colspan="20"><span class="ring large" role="img" aria-label="Loading"></span></td></tr>'; }
+
+    // Shows the ring on a button until its work is done, and ignores further clicks meanwhile.
+    async function run(button, task) {
+      if (button.classList.contains("busy")) return;
+      button.classList.add("busy");
+      button.setAttribute("aria-busy", "true");
+      try { return await task(); }
+      finally { button.classList.remove("busy"); button.removeAttribute("aria-busy"); }
     }
     // A brief dark blink as a clicked button comes back up, so even a quick tap is noticeable.
     function pressEffect(e) {
@@ -811,12 +837,20 @@
       if (!files.length) return;
       var fd = new FormData();
       for (var i = 0; i < files.length; i++) fd.append("files", files[i]);
-      var res = await api("/api/attachments/upload", { method: "POST", body: fd });
-      var data = await res.json();
-      if (!res.ok) { showToast(data.detail || "Upload failed"); return; }
-      state.attachments = state.attachments.concat(data.files);
+      e.target.value = "";
+      state.uploading++;
       renderAttachmentChips();
-      showToast("Attached " + data.files.length + " file(s)");
+      updateParsedCount();
+      var res, data = {};
+      try {
+        res = await api("/api/attachments/upload", { method: "POST", body: fd });
+        data = await readJson(res);
+      } catch (err) { res = { ok: false }; }
+      state.uploading--;
+      if (res.ok) state.attachments = state.attachments.concat(data.files);
+      renderAttachmentChips();
+      updateParsedCount();
+      showToast(res.ok ? "Attached " + plural(data.files.length, "file") : data.detail || "Couldn't upload that file. Please try again.");
     }
 
     function renderAttachmentChips() {
@@ -828,6 +862,7 @@
         chip.innerHTML = esc(f.filename) + ' <button type="button" onclick="removeAttachment(' + idx + ')">&times;</button>';
         box.appendChild(chip);
       });
+      if (state.uploading) box.insertAdjacentHTML("beforeend", '<span class="file-chip">' + RING + 'Uploading...</span>');
     }
     function removeAttachment(idx) { state.attachments.splice(idx, 1); renderAttachmentChips(); }
 
@@ -842,7 +877,7 @@
     async function importList(input, status) {
       var file = input.files[0];
       if (!file) return null;
-      status.textContent = "Reading " + file.name + "...";
+      showLoading(status, "Reading " + file.name + "...");
       try {
         var rows;
         if (/\.xlsx$/i.test(file.name)) {
@@ -862,7 +897,7 @@
         if (!parsed.contacts.length) { status.textContent = "No email addresses found in " + file.name + "."; return null; }
 
         var list = file.name.replace(/\.[^.]+$/, "").replace(/,/g, " ").slice(0, 100);
-        status.textContent = "Saving " + plural(parsed.contacts.length, "contact") + " online...";
+        showLoading(status, "Saving " + plural(parsed.contacts.length, "contact") + " online...");
         var saved = await post("/api/contacts/upsert", parsed.contacts.map(function (c) { return Object.assign({ tags: list }, c); }));
         if (!saved.ok) { status.textContent = "Couldn't save this list online. Please upload it again."; return null; }
         var skipped = parsed.skipped + saved.data.invalid;
@@ -942,7 +977,7 @@
     function updateParsedCount() {
       var count = getParsedContacts().length;
       document.getElementById("parsedContactsBadge").textContent = count;
-      document.getElementById("btnPreviewBatch").disabled = count === 0;
+      document.getElementById("btnPreviewBatch").disabled = count === 0 || state.uploading > 0;
     }
 
     function searchSavedContacts() {
@@ -955,14 +990,15 @@
       var request = ++contactsRequest;
       var search = el("contactsSearchInput").value.trim();
       var eligibleOnly = el("eligibleOnlyCheck").checked;
-      el("contactsNote").textContent = "Loading...";
+      if (el("savedContactsBody").children.length) showLoading(el("contactsNote"), "Loading...");
+      else { showTableLoading(el("savedContactsBody")); el("contactsNote").textContent = ""; }
       var res, data;
       try {
         res = await api("/api/contacts?search=" + encodeURIComponent(search) + "&eligible_only=" + eligibleOnly);
         data = await readJson(res);
       } catch (e) { res = { ok: false }; }
       if (request !== contactsRequest) return;  // a newer search has replaced this one
-      if (!res.ok) { el("contactsNote").textContent = "Couldn't load contacts. Please try again."; return; }
+      if (!res.ok) { el("savedContactsBody").innerHTML = ""; el("contactsNote").textContent = "Couldn't load contacts. Please try again."; return; }
 
       state.savedContacts = data.contacts;
       var tbody = el("savedContactsBody");
@@ -1031,12 +1067,14 @@
       var btn = el("btnPreviewBatch"), label = btn.innerHTML;
       btn.disabled = true;
       btn.textContent = "Checking...";
+      btn.classList.add("busy", "with-text");
       var res, data;
       try {
         res = await api("/api/campaigns/preview", { method: "POST", headers: { "Content-Type": "application/json" }, body: snapshot });
         data = await readJson(res);
       } catch (e) { res = { ok: false }; }
       btn.innerHTML = label;
+      btn.classList.remove("busy", "with-text");
       updateParsedCount();
       if (!res.ok) { showToast(data && typeof data.detail === "string" ? data.detail : "Couldn't validate this email. Please try again."); return; }
 
@@ -1224,7 +1262,7 @@
       el("connectedAccounts").hidden = !connected.length;
       el("senderList").innerHTML = connected.map(function (s) {
         return '<div class="sender-row"><span class="grow">' + esc(s.email) + '</span>' + senderBadge(s) +
-          '<button type="button" class="btn btn-secondary btn-sm" data-email="' + esc(s.email) + '" onclick="removeSender(this)">Disconnect</button></div>';
+          '<button type="button" class="btn btn-secondary btn-sm" data-email="' + esc(s.email) + '" onclick="disconnect(this)">Disconnect</button></div>';
       }).join("");
     }
 
@@ -1267,6 +1305,7 @@
       if (!rows.length) { showToast("Enter an email address and its App Password."); return; }
       var connected = 0, unchecked = 0, last = null;
       el("btnConnect").disabled = true;
+      el("btnConnect").classList.add("busy", "with-text");
       for (var i = 0; i < rows.length; i++) {
         el("btnConnect").textContent = "Checking " + (i + 1) + " of " + rows.length + "...";
         var inputs = rows[i].querySelectorAll("input");
@@ -1276,6 +1315,7 @@
         rows[i].querySelector(".row-note").hidden = false;
       }
       el("btnConnect").disabled = false;
+      el("btnConnect").classList.remove("busy", "with-text");
       el("btnConnect").textContent = "Connect Accounts";
       if (!connected) return;
       await loadContext();
@@ -1283,11 +1323,12 @@
       var waiting = last.some(function (s) { return s.status === "waiting"; });
       showToast(plural(connected, "account") + " connected" + (unchecked ? ", but Gmail couldn't be reached to check " + (unchecked === 1 ? "one" : unchecked) : waiting ? ". Your administrator has been asked to allow new ones" : ""));
     }
+    function disconnect(button) { return run(button, function () { return removeSender(button); }); }
     async function removeSender(btn) {
       if (!confirm("Disconnect " + btn.dataset.email + "? Its App Password will be deleted.")) return;
       var res = await post("/api/senders/remove", { email: btn.dataset.email });
       if (!res.ok) showToast(res.error);
-      loadContext();
+      await loadContext();
     }
     async function saveProfile() {
       var res = await post("/api/profile", { display_name: el("profDisplayName").value, reply_to: el("profReplyTo").value });
@@ -1319,8 +1360,8 @@
       document.querySelectorAll(".request-list").forEach(function (list) {
         list.innerHTML = admin.requests.map(function (r) {
           return '<div class="sender-row"><span class="grow"><strong>' + esc(r.email) + '</strong><br><span class="muted">' + esc(r.display_name) + '</span></span>' +
-            '<button class="btn btn-secondary btn-sm" data-email="' + esc(r.email) + '" onclick="decide([this.dataset.email], false)">Block</button>' +
-            '<button class="btn btn-primary btn-sm" data-email="' + esc(r.email) + '" onclick="decide([this.dataset.email], true)">Allow</button></div>';
+            '<button class="btn btn-secondary btn-sm" data-email="' + esc(r.email) + '" onclick="decideFor(this, false)">Block</button>' +
+            '<button class="btn btn-primary btn-sm" data-email="' + esc(r.email) + '" onclick="decideFor(this, true)">Allow</button></div>';
         }).join("") || '<p class="muted">Nothing is waiting. When someone adds a Gmail account, it shows up here.</p>';
       });
       if (!count) closeModal("requestsModal");
@@ -1330,11 +1371,12 @@
       if (onAccess || el("requestsModal").classList.contains("active")) admin.requests.forEach(function (r) { admin.seen[r.email] = true; });
     }
     function allowAllRequests() { return decide(admin.requests.map(function (r) { return r.email; }), true); }
+    function decideFor(button, allow) { return run(button, function () { return decide([button.dataset.email], allow); }); }
     async function decide(emails, allow) {
       var res = await post("/api/admin/senders/decide", { emails: emails, allow: allow });
       showToast(res.ok ? (emails.length > 1 ? emails.length + " accounts " : "Account ") + (allow ? "allowed" : "blocked") : res.error);
       await loadRequests();
-      if (el("view-admin").classList.contains("active") && admin.tab === "access") loadAccess();
+      if (el("view-admin").classList.contains("active") && admin.tab === "access") await loadAccess();
     }
 
     function openAdminTab(tab) {
@@ -1353,7 +1395,7 @@
       clearTimeout(admin.timer);
       admin.timer = setTimeout(function () { admin.page = 0; loadAdminTable(); }, 250);
     }
-    function pageAdminTable(step) { admin.page = Math.max(0, admin.page + step); loadAdminTable(); }
+    function pageAdminTable(step) { admin.page = Math.max(0, admin.page + step); return loadAdminTable(); }
 
     function showValue(v) {
       if (v === true) return "Yes";
@@ -1364,19 +1406,20 @@
 
     async function loadAdminTable() {
       var request = ++admin.request;
-      el("adminNote").textContent = "Loading...";
+      if (el("adminBody").children.length) showLoading(el("adminNote"), "Loading...");
+      else { showTableLoading(el("adminBody")); el("adminNote").textContent = ""; }
       var res, data;
       try {
         res = await api("/api/admin/data/" + admin.tab + "?page=" + admin.page + "&search=" + encodeURIComponent(el("adminSearch").value));
         data = await readJson(res);
       } catch (e) { res = { ok: false }; }
       if (request !== admin.request) return;
-      if (!res.ok) { el("adminNote").textContent = "Couldn't load this table. Click Refresh to try again."; return; }
+      if (!res.ok) { el("adminBody").innerHTML = ""; el("adminNote").textContent = "Couldn't load this table. Click Refresh to try again."; return; }
       var campaigns = admin.tab === "campaigns";
       el("adminHead").innerHTML = "<tr>" + data.columns.map(function (c) { return "<th>" + esc(c.label) + "</th>"; }).join("") + (campaigns ? "<th></th>" : "") + "</tr>";
       el("adminBody").innerHTML = data.rows.map(function (row) {
         return "<tr>" + data.columns.map(function (c) { return '<td class="wrap">' + esc(showValue(row[c.key])) + "</td>"; }).join("") +
-          (campaigns ? '<td><button class="btn btn-secondary btn-sm" data-id="' + esc(row.campaign_id) + '" onclick="openCampaign(this.dataset.id)">View</button></td>' : "") + "</tr>";
+          (campaigns ? '<td><button class="btn btn-secondary btn-sm" data-id="' + esc(row.campaign_id) + '" onclick="viewCampaign(this)">View</button></td>' : "") + "</tr>";
       }).join("");
       var from = admin.page * 100;
       el("adminNote").textContent = data.rows.length ? "Showing " + (from + 1) + " to " + (from + data.rows.length) : el("adminSearch").value ? "Nothing matches." : "Nothing here yet.";
@@ -1389,6 +1432,7 @@
       if (await importList(e.target, el("adminListStatus"))) loadAdminTable();
     }
 
+    function viewCampaign(button) { return run(button, function () { return openCampaign(button.dataset.id); }); }
     async function openCampaign(id) {
       var responses = await Promise.all([api("/api/admin/campaigns/" + encodeURIComponent(id)), api("/api/admin/data/recipients?search=" + encodeURIComponent(id))]);
       if (!responses[0].ok || !responses[1].ok) { showToast("Couldn't open this campaign."); return; }
@@ -1406,17 +1450,18 @@
     }
 
     async function loadAccess() {
+      if (!el("accessBody").children.length) showTableLoading(el("accessBody"));
       var res = await api("/api/admin/access");
       if (!res.ok) { showToast("Couldn't load the access list."); return; }
       admin.people = (await res.json()).people;
       el("accessBody").innerHTML = admin.people.map(function (p, i) {
         var senders = p.senders.filter(function (s) { return s.has_password || s.status === "blocked"; }).map(function (s) {
           return '<div class="sender-row" style="margin-bottom:6px;"><span class="grow">' + esc(s.email) + "</span>" + senderBadge(s) +
-            '<button class="btn btn-secondary btn-sm" data-email="' + esc(s.email) + '" onclick="decide([this.dataset.email], ' + !s.is_approved + ')">' + (s.is_approved ? "Block" : "Allow") + "</button></div>";
+            '<button class="btn btn-secondary btn-sm" data-email="' + esc(s.email) + '" onclick="decideFor(this, ' + !s.is_approved + ')">' + (s.is_approved ? "Block" : "Allow") + "</button></div>";
         }).join("") || '<span class="muted">None connected yet</span>';
         var status = !p.is_active ? '<span class="badge badge-failed">No access</span>'
           : p.has_signed_up ? '<span class="badge badge-sent">Has access</span>' : '<span class="badge badge-active">Hasn\'t signed in yet</span>';
-        var button = function (label, action) { return '<button class="btn btn-secondary btn-sm" onclick="personAction(' + i + ", '" + action + '\')">' + label + "</button> "; };
+        var button = function (label, action) { return '<button class="btn btn-secondary btn-sm" onclick="doPersonAction(this, ' + i + ", '" + action + '\')">' + label + "</button> "; };
         var actions = p.is_you ? '<span class="muted">This is you</span>'
           : p.is_active ? button("Remove Access", "remove") + button(p.is_admin ? "Remove Admin" : "Make Admin", "admin") + button("Password Link", "link")
           : button("Give Access", "give");
@@ -1428,7 +1473,7 @@
     async function adminPost(url, body, done) {
       var res = await post(url, body);
       showToast(res.ok ? done : res.error);
-      if (res.ok) loadAccess();
+      if (res.ok) await loadAccess();
       return res;
     }
     function showLink(data) {
@@ -1445,6 +1490,7 @@
       var res = await adminPost("/api/admin/people", { email: el("personEmail").value, display_name: el("personName").value, is_admin: el("personAdmin").checked }, "Access given");
       if (res.ok) { e.target.reset(); showLink(res.data); }
     }
+    function doPersonAction(button, index, action) { return run(button, function () { return personAction(index, action); }); }
     async function personAction(index, action) {
       var p = admin.people[index];
       if (action === "link") {
@@ -1454,7 +1500,7 @@
       }
       if (action === "remove" && !confirm("Remove access for " + p.email + "? They'll be signed out and anything they're sending will pause.")) return;
       if (action === "admin" && !p.is_admin && !confirm("Make " + p.email + " an administrator? They'll see everything and control access.")) return;
-      adminPost("/api/admin/people/update", action === "admin" ? { email: p.email, is_admin: !p.is_admin } : { email: p.email, is_active: action === "give" }, "Access updated");
+      return adminPost("/api/admin/people/update", action === "admin" ? { email: p.email, is_admin: !p.is_admin } : { email: p.email, is_active: action === "give" }, "Access updated");
     }
 
     async function submitLift() {

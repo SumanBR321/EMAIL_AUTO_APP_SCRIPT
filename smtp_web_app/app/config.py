@@ -20,7 +20,7 @@ class Settings(BaseSettings):
 
     DAILY_LIMIT: int = 500
     WINDOW_DAYS: int = 30
-    SEND_DELAY_SECONDS: float = 1.5
+    SEND_DELAY_SECONDS: float = 1.0  # shortest gap between two emails
     MAX_ATTACHMENT_MB: int = 10
 
     UPLOAD_DIR: str = str(Path(__file__).resolve().parent.parent / "uploads")

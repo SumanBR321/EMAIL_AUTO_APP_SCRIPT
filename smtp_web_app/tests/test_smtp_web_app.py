@@ -1,10 +1,13 @@
 """Contacts, campaigns, sending and unsubscribe."""
 import io
+import threading
+import time
 from datetime import timedelta
 
 from openpyxl import Workbook
+from sqlalchemy import func
 
-from app import main
+from app import database, main
 from app.security import decrypt_secret, encrypt_secret, generate_unsub_token, verify_unsub_token
 from app.smtp_sender import GmailUnreachable, SenderLimitReached, SenderRejected, build_email_html, build_message, render_merge_fields
 from conftest import ADMIN, connect, make_campaign, wait_for
@@ -88,8 +91,11 @@ def test_unsubscribe_page_and_gmail_one_click(anonymous, boss):
     assert [c["email"] for c in eligible] == ["c@vendor.com"]
 
 
-def test_repeated_start_and_quick_resume_never_send_twice(boss, gmail):
+def test_repeated_start_and_quick_resume_never_send_twice(boss, gmail, monkeypatch):
     connect(boss, ADMIN)
+    # Gmail holds the first email until the pausing is over, so the campaign can't finish too early.
+    gmail_answers, send = threading.Event(), gmail.send
+    monkeypatch.setattr(gmail, "send", lambda self, msg: gmail_answers.wait(10) and send(self, msg))
     first, second = make_campaign(boss, "a", 6), make_campaign(boss, "b", 1)
     url = f"/api/campaigns/{first}"
     assert boss.post(f"{url}/pause").status_code == 409  # not sending yet
@@ -100,6 +106,7 @@ def test_repeated_start_and_quick_resume_never_send_twice(boss, gmail):
     for _ in range(3):
         assert boss.post(f"{url}/pause").status_code == 200
         assert boss.post(f"{url}/start").status_code == 200
+    gmail_answers.set()
     wait_for(boss, first, "completed")
     assert sorted(to for _, to, _ in gmail.sent) == [f"a{i}@to.com" for i in range(6)]
     assert boss.post(f"{url}/start").status_code == 409
@@ -172,3 +179,60 @@ def test_two_people_with_the_same_list_never_email_someone_twice(boss, add_staff
     staff.post(f"/api/campaigns/{theirs}/start")
     assert wait_for(staff, theirs, "completed")["sent_count"] == 0
     assert len(gmail.sent) == 3
+
+
+def recipients(db, campaign_id):
+    db.expire_all()
+    return [r.status for r in db.query(main.CampaignRecipient).filter_by(campaign_id=campaign_id).order_by(main.CampaignRecipient.id)]
+
+
+def test_limit_reached_partway_loses_nobody_and_repeats_nobody(boss, db, gmail, monkeypatch):
+    connect(boss, ADMIN, "two@gmail.com")
+    real_send = gmail.send
+
+    def send(self, msg):
+        if self.email == ADMIN and len(gmail.sent) >= 4:
+            raise SenderLimitReached("5.4.5 quota", hours=24)
+        real_send(self, msg)
+
+    monkeypatch.setattr(gmail, "send", send)
+    campaign_id = make_campaign(boss, "m", 10)
+    boss.post(f"/api/campaigns/{campaign_id}/start")
+    result = wait_for(boss, campaign_id, "completed")
+    assert [to for _, to, _ in gmail.sent] == [f"m{i}@to.com" for i in range(10)]
+    assert [sender for sender, _, _ in gmail.sent] == [ADMIN] * 4 + ["two@gmail.com"] * 6
+    assert result["sent_count"] == 10 and set(recipients(db, campaign_id)) == {"sent"}
+    assert {(s, n) for s, n in db.query(database.SendLog.sender_email, func.count()).group_by(database.SendLog.sender_email)} == {(ADMIN, 4), ("two@gmail.com", 6)}
+
+
+def test_one_refused_address_is_recorded_and_the_rest_still_go(boss, db, gmail, monkeypatch):
+    connect(boss, ADMIN)
+    real_send = gmail.send
+
+    def send(self, msg):
+        if msg["To"] == "p1@to.com":
+            raise RuntimeError("550 no such user")
+        real_send(self, msg)
+
+    monkeypatch.setattr(gmail, "send", send)
+    campaign_id = make_campaign(boss, "p", 4)
+    boss.post(f"/api/campaigns/{campaign_id}/start")
+    result = wait_for(boss, campaign_id, "completed")
+    assert (result["sent_count"], result["failed_count"]) == (3, 1)
+    assert recipients(db, campaign_id) == ["sent", "failed", "sent", "sent"]
+    assert db.get(main.Contact, "p1@to.com").last_sent_at is None
+
+
+def test_pausing_leaves_nobody_half_sent(boss, db, gmail):
+    connect(boss, ADMIN)
+    campaign_id = make_campaign(boss, "h", 60)
+    boss.post(f"/api/campaigns/{campaign_id}/start")
+    while len(gmail.sent) < 5:
+        time.sleep(0.01)
+    boss.post(f"/api/campaigns/{campaign_id}/pause")
+    result = wait_for(boss, campaign_id, "paused")
+    statuses = recipients(db, campaign_id)
+    assert set(statuses) == {"sent", "queued"} and statuses.count("sent") == len(gmail.sent) == result["sent_count"] < 60
+    boss.post(f"/api/campaigns/{campaign_id}/start")
+    wait_for(boss, campaign_id, "completed")
+    assert len({to for _, to, _ in gmail.sent}) == len(gmail.sent) == 60

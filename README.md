@@ -32,6 +32,7 @@ Email Automation web app/
 │   ├── app/
 │   │   ├── main.py       # Contacts, campaigns, background worker, unsubscribe
 │   │   ├── auth.py       # Sign-in, sessions, set-password links
+│   │   ├── dispatch.py   # Background sending engine
 │   │   ├── senders.py    # Sending accounts, 24h limits, rollover
 │   │   ├── admin.py      # Access control, records, Excel/CSV downloads
 │   │   ├── setup_link.py # Prints a set-password link from the terminal
